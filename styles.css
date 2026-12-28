@@ -949,3 +949,18 @@ tr.tenue td { color: var(--faint); font-size: .8rem; }
 .ins-chk { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .8rem; font-weight: 600; min-width: 170px; }
 .ins-chk label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ins-chk input { width: auto; }
+
+.ui-inline { display: flex; gap: 6px; }
+.ui-inline input { flex: 1; min-width: 0; }
+.ui-inline select { width: auto; }
+label.chk { display: flex; align-items: flex-start; gap: 8px; font-size: .85rem; font-weight: 600; }
+label.chk input { width: auto; margin-top: 2px; }
+.inv-prev { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--panel-2); }
+.inv-tl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+.inv-tl > div { position: relative; padding: 8px 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.inv-tl b { font-size: .85rem; } .inv-tl small { display: block; color: var(--muted); font-size: .7rem; }
+.inv-tl span { position: absolute; left: 0; bottom: 0; height: 4px; width: var(--p); background: var(--c, var(--accent)); }
+.inv-tl .curso { border-color: var(--c, var(--accent)); }
+.inv-des { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.inv-des td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.inv-des tr.total td { font-weight: 800; }

@@ -158,3 +158,25 @@ En Administración › Reposición, por insumo: consumo medio, σ diaria, lead t
 - Modo Ayuda: también explica las columnas de las tablas y las filas de la comparativa.
 - Administración › Indicadores: elegir qué KPI, gráficos y tablas se muestran en Inicio y en cada insumo (pantalla e informe). Se guarda en la propiedad UI_CFG.
 - Administración › Roles: permisos por rol (registrar, inventarios y ajustes, informes, movimientos, avisos) y roles nuevos. Se guarda en la propiedad ROLES_CFG. Administrador fijo.
+
+## v14 · Alerta previa al fin de semana
+
+- En los días elegidos (por defecto miércoles y jueves), proyecta el consumo desde el último dato hasta el próximo día de compra (lunes, o el siguiente día hábil si hay feriados cargados).
+- Usa el consumo medio y la variabilidad de cada día de la semana de las últimas 12 semanas. Avisa si el stock llegaría al punto de pedido antes de poder comprar, con el nivel de servicio del insumo.
+- El mail trae: próximo día de compra, consumo proyectado, stock esperado y en el peor caso, fecha estimada de llegada al PP, probabilidad y cantidad sugerida a pedir.
+- Configuración en Administración › Mails: activar, días, hora, repetir o no en la misma semana, feriados sin compras y columna «Previa finde» por destinatario. También se refleja en las alertas de Inicio de miércoles a viernes.
+- Archivos: Mails.gs, Modelo.gs (regenerado), Code.gs, datos.js, app.js.
+
+## v15 · Inventarios y pedidos Finnegans
+
+- **Inventarios** (menú derecho, usuarios con permiso «Inventarios y controles»): sección propia para registrar conteos físicos de tarimas, stretch y cal a cualquier hora. El stock del sistema se estima a esa hora:
+  - Día productivo = T1 (22–06) + T2 (06–14) + T3 (14–22). Un conteo después de las 22 corresponde al día siguiente.
+  - Sistema = stock al inicio del día + ingresos − envíos (si ya estaban en el depósito) − consumo de los turnos terminados − consumo del turno en curso × avance − descarte proporcional.
+  - Consumo por turno: T1 real (columna ConsumoT1) y el resto repartido entre T2 y T3. Si se informa el consumo del turno en curso, se usa ese valor. Si el día no tiene consumo cargado, se estima con el perfil del día de la semana y se recalcula solo cuando se carga.
+  - Un conteo a las 06:00 puede cargarse además en la columna «ControlFisico 6:00» de la planilla de stock, que genera el ajuste como antes.
+  - Hoja nueva **ControlesFisicos** (se crea sola), con snapshot del sistema estimado, diferencia, método y responsable. Historial unificado con los controles 6:00 y los inventarios anteriores. Indicadores: último control, sesgo, error medio y cantidad de controles.
+  - Los cuadros de inventario salieron de las páginas de cada insumo; Registrar ya no ofrece control 6:00 ni inventario.
+- **Pedidos Finnegans** (Administración › Pedidos, permiso «Pedidos Finnegans»): insumo, fecha de carga en Finnegans, Nº de pedido (4 o 5 dígitos, sin repetir), cantidad, proveedor y observación; estados Pendiente, Recibido y Anulado. Hoja nueva **PedidosFinnegans**.
+  - Se muestran en cada insumo, en las alertas de Inicio y en Reposición.
+  - Mails: las alertas PP y SS indican el pedido en curso y no se repiten mientras haya un pedido pendiente; la alerta previa al fin de semana omite los insumos con pedido pendiente.
+- Archivo nuevo de Apps Script: `Inventario.gs`. Actualizados: Code.gs, Mails.gs, Modelo.gs.

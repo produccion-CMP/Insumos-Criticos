@@ -51,6 +51,7 @@ async function apiGet(fresco) {
   if (!j.ok) throw new Error(j.error || 'Error al leer los datos');
   if (j.usuarios) { LS.set('ic_usrs', j.usuarios); ST.usrsFrescos = true; }
   if (j.roles) LS.set('ic_roles', j.roles);
+  if (j.feriados) LS.set('ic_feriados', j.feriados);
   if (j.ui) { LS.set('ic_ui', j.ui); aplicarUi(); }
   if (ses) {
     if (!j.perfil) { LS.set('ic_ses', null); if (window.onSesionVencida) window.onSesionVencida(); }
@@ -64,8 +65,8 @@ function sesion() {
   return s && s.token && s.vence > Date.now() ? s : null;
 }
 const ROL_TXT = { admin: 'Administrador', operador: 'Operador', compras: 'Responsable de Compras', supervisor: 'Supervisor' };
-const PERM_DEF = { operador: { registrar: true, informes: true, movimientos: true }, compras: { inventario: true, informes: true, movimientos: true }, supervisor: { informes: true, movimientos: true, avisar: true } };
-const PERM_TXT = { registrar: ['Registrar movimientos', 'Cargar ingresos, envíos, consumos, descartes, controles 6:00 y gasoil'], inventario: ['Inventarios y ajustes', 'Ver y cargar inventarios físicos, controles y ajustes contra el sistema'], informes: ['Informes', 'Ver, imprimir y descargar informes'], movimientos: ['Movimientos', 'Ver el listado de movimientos'], avisar: ['Avisos al administrador', 'Enviar observaciones o problemas que solo ve el administrador'] };
+const PERM_DEF = { operador: { registrar: true, informes: true, movimientos: true }, compras: { inventario: true, pedidos: true, informes: true, movimientos: true }, supervisor: { informes: true, movimientos: true, avisar: true } };
+const PERM_TXT = { registrar: ['Registrar movimientos', 'Cargar ingresos, envíos, consumos, descartes, controles 6:00 y gasoil'], inventario: ['Inventarios y controles', 'Ver y cargar controles físicos y su comparación con el sistema'], pedidos: ['Pedidos Finnegans', 'Registrar el día y el número de pedido cargado en Finnegans y marcarlo como recibido'], informes: ['Informes', 'Ver, imprimir y descargar informes'], movimientos: ['Movimientos', 'Ver el listado de movimientos'], avisar: ['Avisos al administrador', 'Enviar observaciones o problemas que solo ve el administrador'] };
 const rolesLista = () => LS.get('ic_roles', null) || [{ id: 'admin', nombre: 'Administrador', fijo: true, permisos: {} }].concat(Object.keys(PERM_DEF).map(k => ({ id: k, nombre: ROL_TXT[k], permisos: PERM_DEF[k] })));
 const rolNombre = id => { const r = rolesLista().find(x => x.id === id); return r ? r.nombre : (ROL_TXT[id] || id); };
 const permiso = k => { const s = sesion(); if (!s) return false; if (s.rol === 'admin') return true; const p = s.permisos || PERM_DEF[s.rol] || {}; return !!p[k]; };
@@ -167,6 +168,12 @@ function construirModelo(D) {
     ins.cobertura = ins.stock !== null && ins.medio ? ins.stock / ins.medio : null;
     ins.estado = ins.stock === null || ins.ss === null ? 'na' : (ins.stock < ins.ss ? 'bad' : (ins.stock < ins.pp ? 'warn' : 'ok'));
   });
+  ['tarimas', 'stretch', 'cal'].forEach(id => {
+    M[id].controlesInv = (D.controlesInv || []).filter(r => r[1] === id && r[14] !== 'Anulado').map(r => ({ id: r[0], f: r[2], hora: r[3], fis: r[4], unidad: r[5], sistSnap: r[6], metodo: r[7], consTurno: r[8], ingInc: r[9] !== false, resp: r[10], obs: r[11], usuario: r[12], registrado: r[13] }));
+  });
+  ORDEN.forEach(id => {
+    M[id].pedidos = (D.pedidos || []).filter(r => r[1] === id).map(r => ({ id: r[0], f: r[2], numero: r[3], cant: r[4], unidad: r[5], prov: r[6], obs: r[7], estado: r[8] || 'Pendiente', usuario: r[9], registrado: r[10], fEstado: r[11] }));
+  });
   return M;
 }
 
@@ -260,6 +267,129 @@ function proyeccion(stock, medio, sigma, horizonte, nivel) {
   const pq = s > 0 ? 1 - normCdf((stock - medio * h) / (s * Math.sqrt(h))) : (stock < medio * h ? 1 : 0);
   return { diasEsperados: stock / medio, diasPesimista: x * x, horizonte: h, stockFin: stock - medio * h, probQuiebre: 100 * pq, z };
 }
+
+const diaSem = iso => ((dn(iso) % 7) + 11) % 7;
+
+function proximaCompra(desde, feriados) {
+  const fer = new Set(feriados || []);
+  let d = dn(desde) + 1, vioFinde = false;
+  for (let i = 0; i < 30; i++, d++) {
+    const iso = isoDn(d), w = diaSem(iso);
+    if (w === 0 || w === 6) { vioFinde = true; continue; }
+    if (fer.has(iso)) continue;
+    if (vioFinde) return iso;
+  }
+  return isoDn(dn(desde) + 7);
+}
+
+function perfilSemanal(ins, fin, semanas) {
+  const desde = isoDn(dn(fin) - 7 * (semanas || 12) + 1);
+  const v = ins.serie.filter(r => r.f >= desde && r.f <= fin && r.cons !== null && r.cons !== undefined);
+  const todos = v.map(r => r.cons);
+  const mG = todos.length ? sumar(todos) / todos.length : 0;
+  const vG = todos.length > 1 ? sumar(todos.map(x => (x - mG) * (x - mG))) / (todos.length - 1) : 0;
+  const p = [];
+  for (let w = 0; w < 7; w++) {
+    const l = v.filter(r => diaSem(r.f) === w).map(r => r.cons);
+    if (l.length >= 3) { const m = sumar(l) / l.length; p.push({ m, v: sumar(l.map(x => (x - m) * (x - m))) / (l.length - 1), n: l.length }); }
+    else p.push({ m: mG, v: vG, n: l.length });
+  }
+  return p;
+}
+
+function proyeccionFinde(ins, fin, hoy, feriados, nivel) {
+  if (ins.stock === null || ins.stock === undefined || ins.pp === null || ins.pp === undefined) return null;
+  const reabre = proximaCompra(hoy, feriados);
+  const perfil = perfilSemanal(ins, fin, 12);
+  const z = zNormal((nivel || 95) / 100) || 1.645;
+  const margen = ins.stock - ins.pp;
+  let mu = 0, va = 0, fechaEsp = null, fechaPes = null;
+  const dias = [];
+  for (let d = dn(fin) + 1; d < dn(reabre); d++) {
+    const iso = isoDn(d), q = perfil[diaSem(iso)];
+    mu += q.m; va += q.v;
+    dias.push(iso);
+    if (!fechaEsp && mu >= margen) fechaEsp = iso;
+    if (!fechaPes && mu + z * Math.sqrt(va) >= margen) fechaPes = iso;
+  }
+  const sd = Math.sqrt(va);
+  const prob = margen <= 0 ? 100 : (sd > 0 ? 100 * (1 - normCdf((margen - mu) / sd)) : (mu >= margen ? 100 : 0));
+  return { reabre, dias: dias.length, desde: dias[0] || null, mu, sd, z, stockEsp: ins.stock - mu, stockPes: ins.stock - mu - z * sd, ya: margen <= 0, cruza: margen > 0 && mu + z * sd >= margen, fechaEsp, fechaPes, prob };
+}
+
+const HORA_RX = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+function diaProductivo(fecha, hora) {
+  const m = HORA_RX.exec(hora || '');
+  if (!m) return null;
+  const h = +m[1] + +m[2] / 60;
+  const dia = h >= 22 ? isoDn(dn(fecha) + 1) : fecha;
+  const desde22 = h >= 22 ? h - 22 : h + 2;
+  const turno = desde22 < 8 ? 'T1' : (desde22 < 16 ? 'T2' : 'T3');
+  return { dia, h, desde22, turno, avanceTurno: (desde22 % 8) / 8 };
+}
+
+function factorBase(id) { return id === 'stretch' ? ((ST.datos && ST.datos.params && ST.datos.params.kgPorBobina) || 15) : 1; }
+
+function estimarSistema(id, ins, fecha, hora, opts) {
+  const o = opts || {};
+  const dp = diaProductivo(fecha, hora);
+  if (!dp) return null;
+  const fb = factorBase(id);
+  const fila = ins.serie.find(r => r.f === dp.dia);
+  const prev = ins.serie.filter(r => r.f < dp.dia && r.stock !== null && r.stock !== undefined).slice(-1)[0];
+  const ini = fila && fila.ini !== null && fila.ini !== undefined ? fila.ini : (prev ? prev.stock : null);
+  if (ini === null || ini === undefined) return null;
+  const desdeDatos = ins.serie.filter(r => r.f >= isoDn(dn(dp.dia) - 60) && r.f < dp.dia && r.cons > 0);
+  const ultCons = (ins.serie.filter(r => r.cons > 0).slice(-1)[0] || {}).f || '';
+  const cargado = !!fila && (fila.cons > 0 || fila.f < ultCons);
+  let consDia = cargado ? (fila.cons || 0) : null, t1 = null, estimado = false;
+  if (consDia !== null) t1 = consDia === 0 ? 0 : (fila.consT1 !== null && fila.consT1 !== undefined && fila.consT1 > 0 ? fila.consT1 * fb : null);
+  if (consDia === null) {
+    const perfil = perfilSemanal(ins, ins.serie.length ? ins.serie[ins.serie.length - 1].f : dp.dia, 12);
+    consDia = perfil[diaSem(dp.dia)].m;
+    estimado = true;
+  }
+  if (t1 === null) {
+    const conT1 = desdeDatos.filter(r => r.consT1 > 0);
+    const share = conT1.length >= 5 ? sumar(conT1.map(r => r.consT1 * fb)) / sumar(conT1, 'cons') : 1 / 3;
+    t1 = consDia * Math.min(Math.max(share, 0), 1);
+  }
+  const resto = Math.max(consDia - t1, 0);
+  const turnos = { T1: t1, T2: resto / 2, T3: resto / 2 };
+  if (o.consTurno !== null && o.consTurno !== undefined && o.consTurno !== '' && isFinite(+o.consTurno)) turnos[dp.turno] = +o.consTurno;
+  const orden = ['T1', 'T2', 'T3'];
+  const iT = orden.indexOf(dp.turno);
+  let usado = 0;
+  orden.forEach((t, i) => { if (i < iT) usado += turnos[t]; else if (i === iT) usado += turnos[t] * dp.avanceTurno; });
+  const desc = fila && fila.desc ? fila.desc * dp.desde22 / 24 : 0;
+  const incl = o.ingInc !== false;
+  const ing = incl && fila ? (fila.ing || 0) : 0, env = incl && fila ? (fila.env || 0) : 0;
+  const sist = ini + ing - env - usado - desc;
+  return { dia: dp.dia, turno: dp.turno, avance: dp.avanceTurno, ini, ing, env, turnos, usado, desc, sist, estimado, fb, exacto6: dp.desde22 === 8 };
+}
+
+function controlesUnificados(id, x) {
+  const fb = factorBase(id), l = [];
+  (x.controlesInv || []).forEach(c => {
+    const est = estimarSistema(id, x, c.f, c.hora, { consTurno: c.consTurno, ingInc: c.ingInc });
+    const fisB = c.fis * (c.unidad === 'bob' ? fb : 1);
+    const sis = est ? est.sist : (c.sistSnap !== null && c.sistSnap !== undefined ? c.sistSnap : null);
+    l.push({ origen: 'nuevo', id: c.id, f: c.f, hora: c.hora, turno: est ? est.turno : '', fis: fisB, sis, dif: sis !== null ? fisB - sis : null, difPct: sis ? 100 * (fisB - sis) / sis : null, estimado: est ? est.estimado : true, est, resp: c.resp, obs: c.obs, usuario: c.usuario, unidad: c.unidad, fisOrig: c.fis, consTurno: c.consTurno });
+  });
+  x.serie.filter(r => r.ctrl !== null && r.ctrl !== undefined && r.aj !== null && r.aj !== undefined).forEach(r => {
+    const fis = r.ctrl * fb, sis = (r.ctrl - r.aj) * fb;
+    if (l.some(c => c.origen === 'nuevo' && c.f === r.f && c.hora === '06:00')) return;
+    l.push({ origen: 'control 6:00', f: r.f, hora: '06:00', turno: 'T1', fis, sis, dif: fis - sis, difPct: sis ? 100 * (fis - sis) / sis : null, estimado: false });
+  });
+  (x.inventario || []).filter(r => r.sis).forEach(r => {
+    const fis = r.fis * fb, sis = r.sis * fb;
+    l.push({ origen: 'inventario anterior', f: r.f, hora: '', turno: '', fis, sis, dif: fis - sis, difPct: 100 * (fis - sis) / sis, estimado: false });
+  });
+  return l.sort((a, b) => (a.f + (a.hora || '') < b.f + (b.hora || '') ? 1 : -1));
+}
+
+function pedidosPendientes(x) { return (x.pedidos || []).filter(p => p.estado === 'Pendiente'); }
 
 function sigmaConsumo(id, ins, hoy) {
   const cfg = INSUMOS[id].medio;

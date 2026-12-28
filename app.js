@@ -8,6 +8,7 @@ const VISTAS = [
   { id: 'cal', e: '🪣', n: 'Cal' },
   { id: 'informe', e: '🖨️', n: 'Informes', der: true },
   { id: 'movimientos', e: '🧾', n: 'Movimientos', der: true },
+  { id: 'inventario', e: '📋', n: 'Inventarios', der: true },
   { id: 'admin', e: '⚙️', n: 'Administración', der: true }
 ];
 const ICO = {
@@ -32,13 +33,13 @@ const BNAV = [
 ];
 const CAT_UI = (() => {
   const comK = [['lDia', 'Consumo diario'], ['lDiaOp', 'Por día operativo'], ['cons', 'Consumo total'], ['ing', 'Ingresos'], ['stockProm', 'Stock promedio y cobertura'], ['diasSS', 'Días bajo SS'], ['sem', 'Consumo / ingresos por semana (informe)']];
-  const comC = ['📦 Evolución del stock', '📊 Consumo diario por mes', '🧾 Últimos movimientos', '🔐 Ajustes por control físico e inventario', '📋 Comparativa de períodos'];
+  const comC = ['📦 Evolución del stock', '📊 Consumo diario por mes', '🧾 Últimos movimientos', '🧾 Pedidos en Finnegans', '📋 Comparativa de períodos'];
   const c = l => l.map(t => ['c:' + slugVk(t), t]);
   const k = l => l.map(x => ['k:' + x[0], x[1]]);
   return {
     inicio: { n: 'Inicio', items: k([['dibujo', 'Dibujo del nivel de stock'], ['spark', 'Minigráfico de stock (60 días)'], ['consSem', 'Consumo promedio por semana'], ['ingSem', 'Ingresos promedio por semana']]).concat([['c:cobertura', '⏳ Días de cobertura'], ['c:tendencia', '📈 Últimos 30 días'], ['c:alertas', '🔔 Alertas']]) },
-    tarimas: { n: 'Tarimas', items: k(comK.concat([['descarte', 'Descarte'], ['difInv', 'Inventario vs. sistema']])).concat(c(comC.concat(['🏷️ Ingresos por proveedor', '📋 Inventario físico vs. sistema', '🔁 Consumo, ingresos y descarte por mes']))) },
-    stretch: { n: 'Stretch', items: k(comK.concat([['grPallet', 'Stretch por pallet'], ['bobDia', 'Bobinas por día'], ['kgBob', 'Kg por bobina recibida'], ['difInv', 'Inventario vs. sistema']])).concat(c(comC.concat(['🏷️ Ingresos por proveedor', '🎁 Stretch por pallet', '📋 Inventario físico vs. sistema']))) },
+    tarimas: { n: 'Tarimas', items: k(comK.concat([['descarte', 'Descarte'], ['difInv', 'Inventario vs. sistema (solo informe)']])).concat(c(comC.concat(['🏷️ Ingresos por proveedor', '🔁 Consumo, ingresos y descarte por mes']))) },
+    stretch: { n: 'Stretch', items: k(comK.concat([['grPallet', 'Stretch por pallet'], ['bobDia', 'Bobinas por día'], ['kgBob', 'Kg por bobina recibida'], ['difInv', 'Inventario vs. sistema (solo informe)']])).concat(c(comC.concat(['🏷️ Ingresos por proveedor', '🎁 Stretch por pallet']))) },
     gasoil: { n: 'Gasoil', items: k(comK.concat([['despachos', 'Despachos'], ['unidades', 'Unidades con consumo']])).concat(c(comC.filter(t => t.indexOf('Ajustes') < 0).concat(['🏢 Consumo por departamento', '🛢️ Cargas de cisterna', '🚛 Unidades de mayor consumo', '📊 Consumo por departamento y mes']))) },
     cal: { n: 'Cal', items: k(comK).concat(c(comC.concat(['📆 Consumo diario', '📥 Ingresos']))) }
   };
@@ -58,6 +59,7 @@ const ADMIN_SEC = [
   { id: 'mails', e: '✉️', n: 'Mails', admin: true },
   { id: 'pantalla', e: '🧩', n: 'Indicadores', admin: true },
   { id: 'roles', e: '🔑', n: 'Roles', admin: true },
+  { id: 'pedidos', e: '🧾', n: 'Pedidos', admin: false, ped: true },
   { id: 'usuarios', e: '👥', n: 'Usuarios', admin: true },
   { id: 'conexion', e: '🔌', n: 'Conexión', admin: true },
   { id: 'cuenta', e: '👤', n: 'Mi cuenta', admin: false }
@@ -130,7 +132,7 @@ function moverPill(cont) {
   pill.style.width = on.offsetWidth + 'px';
 }
 
-const visibleVista = x => x.id === 'informe' ? verInformes() : x.id === 'movimientos' ? verMovimientos() : true;
+const visibleVista = x => x.id === 'informe' ? verInformes() : x.id === 'movimientos' ? verMovimientos() : x.id === 'inventario' ? verInventario() : true;
 const vistasVisibles = () => VISTAS.filter(visibleVista);
 const bnavVisibles = () => BNAV.filter(visibleVista);
 
@@ -360,11 +362,19 @@ function alertas() {
   const M = ST.modelo, al = [];
   ORDEN.forEach(id => {
     const x = M[id], I = INSUMOS[id];
-    if (x.estado === 'bad') al.push(['bad', '🚨', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del stock de seguridad (${fmt(x.ss)} ${I.u}). Cobertura de ${fmt(x.cobertura, 1)} días.`]);
-    else if (x.estado === 'warn') al.push(['warn', '🛒', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del punto de pedido (${fmt(x.pp)} ${I.u}). Lanzar pedido.`]);
+    const pp0 = pedidosPendientes(x)[0];
+    const notaPed = pp0 ? ` Pedido Nº ${pp0.numero} cargado en Finnegans el ${fFecha(pp0.f).slice(0, 5)}, pendiente de recibir.` : '';
+    if (x.estado === 'bad') al.push(['bad', '🚨', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del stock de seguridad (${fmt(x.ss)} ${I.u}). Cobertura de ${fmt(x.cobertura, 1)} días.${notaPed}`]);
+    else if (x.estado === 'warn') al.push(['warn', '🛒', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del punto de pedido (${fmt(x.pp)} ${I.u}).${notaPed || ' Lanzar pedido.'}`]);
     if (x.ultimo && dn(M.hoy) - dn(x.ultimo.f) > 2) al.push(['warn', '🕒', `${I.nombre}: el último dato de stock es del ${fFecha(x.ultimo.f)}.`]);
     const ctrl = ultimoControl(x);
     if (verInventario() && (!ctrl || dn(M.hoy) - dn(ctrl.f) > 14)) al.push(['info', '🔍', `${I.nombre}: ${ctrl ? 'el último control físico fue el ' + fFecha(ctrl.f) : 'no hay controles físicos registrados'}.`]);
+  });
+  const wd = diaSem(M.hoy);
+  if (wd >= 3 && wd <= 5) ORDEN.forEach(id => {
+    const x = M[id], I = INSUMOS[id];
+    const p = proyeccionFinde(x, M.fin, M.hoy, LS.get('ic_feriados', []), x.est ? x.est.nivel : 95);
+    if (p && p.cruza && !pedidosPendientes(x).length) al.push(['warn', '📅', `${I.nombre}: llegaría al punto de pedido ${p.fechaEsp ? 'el ' + fFecha(p.fechaEsp).slice(0, 5) : 'antes del ' + fFecha(p.reabre).slice(0, 5)}, antes de poder comprar (${fFecha(p.reabre).slice(0, 5)}). Probabilidad ${pct(p.prob)}: conviene pedir antes del fin de semana.`]);
   });
   const tar = {};
   M.tarimas.serie.forEach(r => { tar[r.f] = r.cons; });
@@ -380,6 +390,11 @@ function alertas() {
 }
 
 const AYUDA = {
+  pedidosIns: ['Pedidos en Finnegans', 'Pedidos de este insumo registrados con el día en que se cargaron en Finnegans y su número. Se marcan como recibidos desde Administración › Pedidos.'],
+  invUlt: ['Último control físico', 'Fecha y hora del último conteo físico y su diferencia con el sistema estimado a esa hora.'],
+  invSesgo: ['Sesgo', 'Promedio de la diferencia (físico − sistema) ÷ sistema de los últimos 10 controles. Negativo sostenido: el sistema sobreestima el stock (consumos o descartes sin cargar). Positivo: lo subestima.'],
+  invMae: ['Error medio', 'Promedio de la diferencia absoluta en % de los últimos 10 controles: qué tan lejos está en general el sistema de la realidad, sin importar el signo.'],
+  invN: ['Controles', 'Cantidad de controles físicos (nuevos, de las 6:00 e inventarios anteriores) de los últimos 90 días.'],
   lDia: ['Consumo diario promedio', 'Consumo del período ÷ días calendario (cuenta domingos y días sin consumo). Si el período empieza antes que los datos, se cuenta desde el primer dato. La variación compara con el período indicado debajo.'],
   lDiaOp: ['Consumo por día operativo', 'Promedio de los días en que hubo consumo (mayor a cero). Sirve para dimensionar un día normal de producción.'],
   cons: ['Consumo total', 'Suma del consumo del período. Pico: el día de mayor consumo, con su fecha.'],
@@ -520,6 +535,7 @@ const AYUDA_COL = {
   'semanal': 'Recibe el resumen semanal por mail.',
   'alerta pp': 'Recibe la alerta de punto de pedido.',
   'alerta ss': 'Recibe la alerta de stock de seguridad.',
+  'previa finde': 'Recibe la alerta de miércoles/jueves cuando un insumo llegaría al punto de pedido durante el fin de semana.',
   'ver inventarios': 'Puede ver y cargar inventarios físicos y ajustes.',
   'rol': 'Tipo de usuario, que define qué puede ver y hacer.',
   'insumo': 'Insumo crítico.',
@@ -632,12 +648,12 @@ function vistaInsumo(id) {
   ];
   if (id === 'tarimas') ks.push(
     kpiHtml('🗑️', 'Descarte', fmt(k.descarte), u, `${pct(k.descartePct)} de las tarimas usadas`, '', 'descarte'),
-    ...(verInventario() ? [kpiHtml('📋', 'Inventario vs. sistema', pct(k.difInv), '', `${fmt(k.inventarios)} inventarios`, Math.abs(k.difInv || 0) > 5 ? 'warn' : '', 'difInv')] : []));
+    ...(false ? [kpiHtml('📋', 'Inventario vs. sistema', pct(k.difInv), '', `${fmt(k.inventarios)} inventarios`, Math.abs(k.difInv || 0) > 5 ? 'warn' : '', 'difInv')] : []));
   if (id === 'stretch') ks.push(
     kpiHtml('🎁', 'Stretch por pallet', fmt(k.grPallet), 'g', 'Kg de stretch ÷ tarimas consumidas', '', 'grPallet'),
     kpiHtml('🌀', 'Bobinas por día', fmt(k.bobDia, 1), 'bob.', `${fmt(ST.datos.params.kgPorBobina)} kg por bobina`, '', 'bobDia'),
     kpiHtml('⚖️', 'Kg por bobina recibida', fmt(k.kgBobina, 1), 'kg', 'Promedio de los ingresos', '', 'kgBob'),
-    ...(verInventario() ? [kpiHtml('📋', 'Inventario vs. sistema', pct(k.difInv), '', `${fmt(k.inventarios)} inventarios`, Math.abs(k.difInv || 0) > 5 ? 'warn' : '', 'difInv')] : []));
+    ...(false ? [kpiHtml('📋', 'Inventario vs. sistema', pct(k.difInv), '', `${fmt(k.inventarios)} inventarios`, Math.abs(k.difInv || 0) > 5 ? 'warn' : '', 'difInv')] : []));
   if (id === 'gasoil') ks.push(
     kpiHtml('🧾', 'Despachos', fmt(k.despachos), '', `${fmt(k.lDespacho, 1)} L por despacho`, '', 'despachos'),
     kpiHtml('🚛', 'Unidades con consumo', fmt(k.unidades), '', `Las 3 que más cargaron suman ${pct(k.top3)} del consumo`, '', 'unidades'));
@@ -713,7 +729,7 @@ function extrasInsumo(id, p) {
   ST.verTodos.movs = [`${I.ico} Movimientos de ${I.nombre.toLowerCase()}`, `<div class="mov-lista">${filasMov(movs, false)}</div>`];
   const cMov = cardHtml('🧾 Últimos movimientos', 'Los 6 más recientes', `<div class="mov-lista">${filasMov(movs.slice(0, 6), false)}</div>${movs.length > 6 ? `<div class="pie-card">${btnVerTodos('movs', movs.length)}</div>` : ''}`, '', 'movsIns');
   let cAj = '';
-  if (verInventario() && id !== 'gasoil') {
+  if (false) {
     const ctr = x.serie.filter(r => r.ctrl !== null && r.ctrl !== undefined).slice().reverse();
     const inv = (x.inventario || []).filter(r => r.sis).slice().reverse();
     const uC = id === 'stretch' ? 'bob.' : I.u;
@@ -729,6 +745,11 @@ function extrasInsumo(id, p) {
       ${id !== 'cal' && inv.length ? tI(inv.slice(0, 4)) : ''}
       <div class="pie-card">${ctr.length > 5 ? btnVerTodos('ctr', ctr.length, 'Todos los controles') : ''}${inv.length > 4 ? btnVerTodos('inv', inv.length, 'Todos los inventarios') : ''}</div>`;
     cAj = cardHtml('🔐 Ajustes por control físico e inventario', 'Uso interno · contra el stock del sistema', cuerpo, '', 'ajustes');
+  }
+  const peds = (x.pedidos || []).filter(pd => pd.estado !== 'Anulado').slice().sort((u1, u2) => (u1.f < u2.f ? 1 : -1));
+  if (verReportes() && peds.length) {
+    const pend = peds.filter(pd => pd.estado === 'Pendiente');
+    cAj = cardHtml('🧾 Pedidos en Finnegans', `${pend.length} pendiente${pend.length === 1 ? '' : 's'} de recibir`, `<div class="tw"><table><thead><tr><th>Nº</th><th>Carga Finnegans</th><th class="n">Cantidad</th><th>Estado</th></tr></thead><tbody>${peds.slice(0, 6).map(pd => `<tr><td><b>${esc(pd.numero)}</b></td><td>${fFecha(pd.f)}</td><td class="n">${pd.cant ? fmt(pd.cant) + ' ' + esc(pd.unidad) : '—'}</td><td><span class="tag ${pd.estado === 'Pendiente' ? 't-warn' : 't-ok'}">${pd.estado}</span></td></tr>`).join('')}</tbody></table></div>`, '', 'pedidosIns');
   }
   $('esp2').innerHTML = `<div class="grid ${cAj ? 'g2' : ''}">${cMov}${cAj}</div>` + cardHtml('📋 Comparativa de períodos', 'Histórico, últimos 365 días, año en curso contra el anterior y trimestres', tablaComparativa(id), '', 'comparativa');
   app().querySelectorAll('[data-vertodos]').forEach(b => { b.onclick = () => { const v = ST.verTodos[b.dataset.vertodos]; if (v) verTodos(v[0], v[1]); }; });
@@ -760,7 +781,7 @@ function tablaProveedores(movs, u, dec, conBob, limite) {
 function espTarimas(p) {
   const x = ST.modelo.tarimas;
   const mv = movsPeriodo(x, p).filter(m => m.tipo === 'Ingreso' || m.tipo === 'Devolución');
-  const vi = verInventario();
+  const vi = false;
   $('esp').innerHTML = `<div class="grid ${vi ? 'g2' : ''}">${cardHtml('🏷️ Ingresos por proveedor', 'Período elegido · los 5 principales', tablaProveedores(mv, 'u', 0, false, 5), '', 'proveedores')}${vi ? cardHtml('📋 Inventario físico vs. sistema', 'Últimos 12 inventarios · diferencia (sistema − físico) ÷ sistema · rojo si supera 5 %', '<div class="chart"><canvas id="chE1"></canvas></div>', '', 'difInv') : ''}</div>` +
     cardHtml('🔁 Consumo, ingresos y descarte por mes', 'Unidades · últimos 18 meses', '<div class="chart lg"><canvas id="chE2"></canvas></div>');
   const inv = x.inventario.filter(r => r.sis).slice(-12);
@@ -786,7 +807,7 @@ function espTarimas(p) {
 function espStretch(p) {
   const x = ST.modelo.stretch;
   const mv = movsPeriodo(x, p).filter(m => m.tipo !== 'Envío');
-  const vi = verInventario();
+  const vi = false;
   $('esp').innerHTML = `<div class="grid ${vi ? 'g3' : 'g2'}">${cardHtml('🏷️ Ingresos por proveedor', 'Período elegido · los 5 principales', tablaProveedores(mv, 'kg', 1, true, 5), '', 'proveedores')}${cardHtml('🎁 Stretch por pallet', 'Gramos por tarima consumida · últimos 18 meses', '<div class="chart"><canvas id="chE1"></canvas></div>', '', 'grPallet')}${vi ? cardHtml('📋 Inventario físico vs. sistema', 'Bobinas · últimos 12 inventarios', '<div class="chart"><canvas id="chE2"></canvas></div>', '', 'difInv') : ''}</div>`;
   const tar = {};
   ST.modelo.tarimas.serie.forEach(r => { tar[r.f] = r.cons; });
@@ -924,7 +945,7 @@ function campoHtml(c, op, ins) {
 function vistaRegistrar() {
   if (!OPS[ST.regIns]) ST.regIns = 'tarimas';
   const ins = ST.regIns;
-  const ops = OPS[ins].filter(o => o.id !== 'inventario' || verInventario());
+  const ops = OPS[ins].filter(o => o.id !== 'inventario' && o.id !== 'controlFisico');
   if (!ops.find(o => o.id === ST.regOp)) ST.regOp = ops[0].id;
   const op = ops.find(o => o.id === ST.regOp);
   const M = ST.modelo;
@@ -1152,6 +1173,7 @@ function vistaReposicion() {
         ${tipo() === 'max' ? `<tr><td>📦 Stock máximo</td><td class="n">${T ? cell(T.maxT) : '—'}</td><td class="n">${cell(maxV)}${maxU ? '' : ' <small>(PP + ciclo)</small>'}</td></tr>` : `<tr><td>📦 Cantidad fija</td><td class="n">—</td><td class="n">${cell(fija)}</td></tr>`}
         <tr><td>🧾 Pedido al llegar al PP</td><td class="n">${pedTxt(pedT)}</td><td class="n">${pedTxt(pedV)}</td></tr>
       </tbody></table></div>
+      ${pedidosPendientes(x).length ? `<p class="nota">🧾 Pedidos pendientes de recibir: ${pedidosPendientes(x).map(pd => `Nº ${esc(pd.numero)} (${fFecha(pd.f).slice(0, 5)}${pd.cant ? ', ' + fmt(pd.cant) + ' ' + esc(pd.unidad) : ''})`).join(' · ')}. Tenelos en cuenta antes de volver a pedir.</p>` : ''}
       <p class="nota">Cantidades en ${uTxt}. ${T ? `z = ${fmt(T.z, 2)} · SS = ${fmt(T.ssVar)} por variabilidad + ${fmt(T.ssDem)} por demora máxima (${I.u}).` : 'Completá el paso 2 para ver los valores teóricos.'}</p>
       <div class="rep-dest ${bajo ? 'bad' : 'ok'}">
         <div><span>${bajo ? 'Pedir hoy' : 'Próximo pedido'}</span><b>${hoyP ? (bajo ? hoyP.txt : pedTxt(pedV)) : '—'}</b><small>${hoyP ? (bajo ? 'El stock está en o bajo el punto de pedido.' : `Cuando el stock baje a ${cell(ppV)} ${uTxt}.`) : 'Definí el punto de pedido vigente.'}</small></div>
@@ -1205,7 +1227,7 @@ function pintarMails() {
   const insD = d => Array.isArray(d.insumos) && d.insumos.length ? d.insumos : ORDEN;
   const fila = (d, i) => `<tr data-i="${i}"><td><input data-d="nombre" value="${esc(d.nombre)}" placeholder="Nombre"></td><td><input data-d="email" type="email" value="${esc(d.email)}" placeholder="correo@empresa.com"></td>
     <td><div class="ins-chk">${ORDEN.map(id => `<label title="${INSUMOS[id].nombre}"><input type="checkbox" data-ins="${id}" ${insD(d).indexOf(id) >= 0 ? 'checked' : ''}>${INSUMOS[id].nombre}</label>`).join('')}</div></td>
-    ${['semanal', 'pp', 'ss', 'activo'].map(k => `<td class="c"><input type="checkbox" data-d="${k}" ${d[k] ? 'checked' : ''}></td>`).join('')}<td><button class="btn sm dan" data-quitar="${i}" type="button" aria-label="Quitar">✕</button></td></tr>`;
+    ${['semanal', 'pp', 'ss', 'finde', 'activo'].map(k => `<td class="c"><input type="checkbox" data-d="${k}" ${d[k] ? 'checked' : ''}></td>`).join('')}<td><button class="btn sm dan" data-quitar="${i}" type="button" aria-label="Quitar">✕</button></td></tr>`;
   $('adm').innerHTML = `
     <div class="grid g2">
       <div class="card"><div class="card-h"><div class="t"><h3>📅 Resumen semanal</h3><span class="sub">Stock al día, consumo semanal, variación y rendimiento · último envío: ${ult('semanal')}</span></div></div>
@@ -1218,23 +1240,31 @@ function pintarMails() {
           <label class="f">Repetir cada (días) · 0 = solo al cruzar<input type="number" id="mAlRep" min="0" max="30" step="1" value="${c.alertas.repetir}"></label>
           <label class="f full">Horizonte de proyección (días) · 0 = lead time de cada insumo<input type="number" id="mAlHor" min="0" max="90" step="1" value="${c.alertas.horizonte}"></label></div></div>
     </div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>📅 Alerta previa al fin de semana</h3><span class="sub">Proyecta el consumo hasta el próximo día de compra (lunes, o el siguiente hábil si hay feriado) y avisa si algún insumo llegaría al punto de pedido antes · último control: ${ult('finde')}</span></div></div>
+      <label class="switch-fila"><input type="checkbox" id="mFiAct" ${c.finde.activo ? 'checked' : ''}> Enviar automáticamente</label>
+      <div class="dias-chk">${[1, 2, 3, 4, 5].map(i => `<label><input type="checkbox" data-fdia="${i}" ${c.finde.dias.indexOf(i) >= 0 ? 'checked' : ''}> ${DS[i]}</label>`).join('')}</div>
+      <div class="est-grid"><label class="f">Hora<select id="mFiHora">${hs(c.finde.hora)}</select></label>
+        <label class="f">Si ya avisó esa semana<select id="mFiRep"><option value="0" ${c.finde.repetir ? '' : 'selected'}>No repetir</option><option value="1" ${c.finde.repetir ? 'selected' : ''}>Volver a avisar cada día elegido</option></select></label>
+        <label class="f full">Feriados sin compras (uno por línea, dd/mm/aaaa)<textarea id="mFer" rows="3" placeholder="25/12/2026">${(c.feriados || []).map(f => f.slice(8, 10) + '/' + f.slice(5, 7) + '/' + f.slice(0, 4)).join('\n')}</textarea></label></div></div>
     <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>👥 Destinatarios</h3><span class="sub">Marcá de qué insumos y qué mails recibe cada persona. Solo verá los insumos tildados.</span></div><button class="btn" id="mAgregar" type="button">➕ Agregar</button></div>
-      <div class="tw"><table class="tabla-mails"><thead><tr><th>Nombre</th><th>Correo</th><th>Insumos</th><th class="c">Semanal</th><th class="c">Alerta PP</th><th class="c">Alerta SS</th><th class="c">Activo</th><th></th></tr></thead>
+      <div class="tw"><table class="tabla-mails"><thead><tr><th>Nombre</th><th>Correo</th><th>Insumos</th><th class="c">Semanal</th><th class="c">Alerta PP</th><th class="c">Alerta SS</th><th class="c">Previa finde</th><th class="c">Activo</th><th></th></tr></thead>
       <tbody id="mDest">${c.destinatarios.map(fila).join('') || ''}</tbody></table></div>
       ${c.destinatarios.length ? '' : '<p class="nota">Todavía no hay destinatarios.</p>'}
       <label class="f" style="margin-top:12px">Enlace de la aplicación (botón «Abrir la aplicación» del mail)<input id="mUrl" type="url" value="${esc(c.urlApp)}" placeholder="https://…"></label>
       <div class="acciones"><button class="btn pri" id="mGuardar" type="button">💾 Guardar configuración</button></div></div>
     <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>🧪 Enviar prueba</h3><span class="sub">Envía ahora un ejemplo con los datos actuales. Mails disponibles hoy: ${info.cuota === null ? '—' : fmt(info.cuota)}${info.activador ? '' : ' · ⚠️ activador horario no instalado: ejecutá «instalar» en Apps Script'}</span></div></div>
-      <div class="est-grid"><label class="f">Tipo<select id="mPTipo"><option value="semanal">Resumen semanal</option><option value="pp">Alerta punto de pedido</option><option value="ss">Alerta stock de seguridad</option></select></label>
+      <div class="est-grid"><label class="f">Tipo<select id="mPTipo"><option value="semanal">Resumen semanal</option><option value="pp">Alerta punto de pedido</option><option value="ss">Alerta stock de seguridad</option><option value="finde">Alerta previa al fin de semana</option></select></label>
       <label class="f">Enviar a<input id="mPMail" type="email" placeholder="correo@empresa.com" value="${esc((c.destinatarios[0] || {}).email || '')}"></label></div>
       <div class="acciones"><button class="btn" id="mProbar" type="button">📨 Enviar prueba</button></div></div>`;
   const leer = () => ({
     urlApp: $('mUrl').value.trim(),
     semanal: { activo: $('mSemAct').checked, dia: +$('mSemDia').value, hora: +$('mSemHora').value },
+    finde: { activo: $('mFiAct').checked, dias: Array.from($('adm').querySelectorAll('[data-fdia]:checked')).map(i => +i.dataset.fdia), hora: +$('mFiHora').value, repetir: $('mFiRep').value === '1' },
+    feriados: $('mFer').value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).map(s => { const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s; }),
     alertas: { activo: $('mAlAct').checked, dias: Array.from($('adm').querySelectorAll('[data-dia]:checked')).map(i => +i.dataset.dia), hora: +$('mAlHora').value, repetir: +$('mAlRep').value || 0, horizonte: +$('mAlHor').value || 0 },
-    destinatarios: Array.from($('mDest').querySelectorAll('tr')).map(tr => { const g = k => tr.querySelector(`[data-d="${k}"]`); return { nombre: g('nombre').value.trim(), email: g('email').value.trim(), insumos: Array.from(tr.querySelectorAll('[data-ins]:checked')).map(c => c.dataset.ins), semanal: g('semanal').checked, pp: g('pp').checked, ss: g('ss').checked, activo: g('activo').checked }; })
+    destinatarios: Array.from($('mDest').querySelectorAll('tr')).map(tr => { const g = k => tr.querySelector(`[data-d="${k}"]`); return { nombre: g('nombre').value.trim(), email: g('email').value.trim(), insumos: Array.from(tr.querySelectorAll('[data-ins]:checked')).map(c => c.dataset.ins), semanal: g('semanal').checked, pp: g('pp').checked, ss: g('ss').checked, finde: g('finde').checked, activo: g('activo').checked }; })
   });
-  $('mAgregar').onclick = () => { ST.mails.cfg = leer(); ST.mails.cfg.destinatarios.push({ nombre: '', email: '', insumos: ORDEN.slice(), semanal: true, pp: true, ss: true, activo: true }); pintarMails(); };
+  $('mAgregar').onclick = () => { ST.mails.cfg = leer(); ST.mails.cfg.destinatarios.push({ nombre: '', email: '', insumos: ORDEN.slice(), semanal: true, pp: true, ss: true, finde: true, activo: true }); pintarMails(); };
   $('adm').querySelectorAll('[data-quitar]').forEach(b => { b.onclick = () => { ST.mails.cfg = leer(); ST.mails.cfg.destinatarios.splice(+b.dataset.quitar, 1); pintarMails(); }; });
   $('mGuardar').onclick = async ev => {
     const b = ev.currentTarget;
@@ -1304,6 +1334,170 @@ function vistaRoles() {
       if (!confirm('¿Borrar el rol «' + tr.querySelector('[data-nom]').value + '»?')) return;
       guardando(true, 'Borrando rol…');
       try { toast(await apiPost({ accion: 'borrarRol', id: tr.dataset.rol }), 'ok'); guardando(false); await cargar(true); vistaRoles(); } catch (err) { toast(err.message, 'bad'); } finally { guardando(false); }
+    };
+  });
+}
+
+const INS_INV = ['tarimas', 'stretch', 'cal'];
+const ahoraHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+
+function vistaInventario() {
+  const M = ST.modelo;
+  const id = INS_INV.indexOf(ST.invIns) >= 0 ? ST.invIns : 'tarimas';
+  ST.invIns = id;
+  const x = M[id], I = INSUMOS[id], fb = factorBase(id);
+  const uSel = id === 'stretch' ? (ST.invUni === 'kg' ? 'kg' : 'bob') : null;
+  const uTxt = id === 'stretch' ? (uSel === 'bob' ? 'bob.' : 'kg') : I.u;
+  const aU = v => v === null || v === undefined ? null : (uSel === 'bob' ? v / fb : v);
+  const dU = uSel === 'bob' ? 1 : I.dec;
+  const l = controlesUnificados(id, x);
+  const conPct = l.filter(c => c.difPct !== null && isFinite(c.difPct));
+  const rec = conPct.slice(0, 10);
+  const sesgo = rec.length ? sumar(rec, 'difPct') / rec.length : null;
+  const mae = rec.length ? sumar(rec.map(c => Math.abs(c.difPct))) / rec.length : null;
+  const ult = l[0];
+  const n90 = l.filter(c => c.f >= isoDn(dn(M.hoy) - 90)).length;
+  const dias = ult ? dn(M.hoy) - dn(ult.f) : null;
+  const s = sesion() || {};
+  const col = v => v === null ? '' : (Math.abs(v) <= 2 ? 'ok' : Math.abs(v) <= 5 ? 'warn' : 'bad');
+  const origenTxt = c => c.origen === 'nuevo' ? (c.estimado ? 'estimado' : (c.est && c.est.exacto6 ? 'inicio de turno' : 'proporcional al turno')) : c.origen;
+  const filas = lista => lista.map(c => `<tr><td>${fFecha(c.f)}</td><td>${c.hora || '—'}</td><td>${c.turno || '—'}</td><td class="n">${fmt(aU(c.fis), dU)}</td><td class="n">${fmt(aU(c.sis), dU)}</td><td class="n">${c.dif === null ? '—' : (c.dif > 0 ? '+' : '') + fmt(aU(c.dif), dU)}</td><td class="n"><span class="tag t-${col(c.difPct)}">${c.difPct === null ? '—' : (c.difPct > 0 ? '+' : '') + fmt(c.difPct, 1) + ' %'}</span></td><td><small class="muted">${esc(origenTxt(c))}</small></td><td><small>${esc(c.resp || '')}</small></td><td class="n">${c.origen === 'nuevo' && (esAdmin() || c.usuario === s.usuario) ? `<button class="btn sm dan" data-anular="${esc(c.id)}" type="button" aria-label="Anular control">✕</button>` : ''}</td></tr>`).join('');
+  const tabla = lista => `<div class="tw"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Turno</th><th class="n">Físico [${uTxt}]</th><th class="n">Sistema [${uTxt}]</th><th class="n">Diferencia</th><th class="n">Dif. %</th><th>Método</th><th>Responsable</th><th></th></tr></thead><tbody>${filas(lista)}</tbody></table></div>`;
+  ST.verTodos = ST.verTodos || {};
+  ST.verTodos.invAll = [`📋 Controles físicos · ${I.nombre}`, l.length ? tabla(l) : '<div class="empty">Sin controles</div>'];
+  app().innerHTML = `<section class="vista">
+    <div class="hero"><div><div class="eyebrow">Control físico</div><h1>Inven<span>tarios</span></h1><p class="sub">Conteos físicos comparados con el stock del sistema a la hora exacta del conteo.</p></div></div>
+    <div class="bar"><div class="seg" id="segInv">${INS_INV.map(i => `<button data-ins="${i}" class="${i === id ? 'on' : ''}"><span>${INSUMOS[i].ico}</span>${INSUMOS[i].nombre}</button>`).join('')}</div>
+      ${id === 'stretch' ? `<div class="filtros"><label class="f">Unidad<select id="invUni"><option value="bob" ${uSel === 'bob' ? 'selected' : ''}>bobinas</option><option value="kg" ${uSel === 'kg' ? 'selected' : ''}>kg</option></select></label></div>` : ''}</div>
+    <div class="kpis stagger" style="--c:var(--c-${id});--c2:var(--c-${id}-2)">
+      ${kpiHtml('🔍', 'Último control', ult ? fFecha(ult.f).slice(0, 5) : '—', '', ult ? `${ult.hora ? ult.hora + ' h · ' : ''}${dias === 0 ? 'hoy' : 'hace ' + fmt(dias) + ' días'} · dif. ${ult.difPct === null ? '—' : fmt(ult.difPct, 1) + ' %'}` : 'sin controles', dias !== null && dias > 14 ? 'warn' : '', 'invUlt')}
+      ${kpiHtml('⚖️', 'Sesgo', sesgo === null ? '—' : (sesgo > 0 ? '+' : '') + fmt(sesgo, 1), '%', 'promedio de los últimos 10 controles', col(sesgo), 'invSesgo')}
+      ${kpiHtml('🎯', 'Error medio', mae === null ? '—' : fmt(mae, 1), '%', 'promedio de la diferencia absoluta', col(mae), 'invMae')}
+      ${kpiHtml('🗓️', 'Controles', fmt(n90), '', 'en los últimos 90 días', '', 'invN')}
+    </div>
+    <div class="grid g2">
+      <div class="card"><div class="card-h"><div class="t"><h3>➕ Registrar control físico</h3><span class="sub">El sistema se estima a la hora del conteo según el avance del turno.</span></div></div>
+        <form class="form" id="formInv" autocomplete="off">
+          <label class="f">Fecha<input type="date" id="iFecha" value="${hoyLocal()}" max="${hoyLocal()}" required></label>
+          <label class="f">Hora<input type="time" id="iHora" value="${ahoraHHMM()}" required></label>
+          <label class="f">Conteo físico [${id === 'stretch' ? '' : uTxt}]${id === 'stretch' ? `<span class="ui-inline"><input type="number" id="iCant" min="0" step="any" required inputmode="decimal"><select id="iUni"><option value="bob" ${uSel === 'bob' ? 'selected' : ''}>bobinas</option><option value="kg" ${uSel === 'kg' ? 'selected' : ''}>kg</option></select></span>` : '<input type="number" id="iCant" min="0" step="any" required inputmode="decimal">'}</label>
+          <label class="f">Consumo del turno en curso (opcional)<input type="number" id="iTurno" min="0" step="any" inputmode="decimal" placeholder="si se conoce, del parte del turno"></label>
+          <label class="f">Responsable del conteo<input id="iResp" maxlength="80" value="${esc(s.nombre || '')}"></label>
+          <label class="f">Observación<input id="iObs" maxlength="300" placeholder="Opcional"></label>
+          <label class="chk full"><input type="checkbox" id="iIng"> Los ingresos y envíos de ese día ya estaban en el depósito al contar</label>
+          <label class="chk full" id="iAplWrap"><input type="checkbox" id="iApl" checked> Es el control de las 6:00: cargarlo también en la planilla de stock (genera el ajuste)</label>
+          <div class="full" id="iPrev"></div>
+          <div class="full acciones" style="margin-top:0"><button class="btn pri" type="submit">💾 Guardar control</button></div>
+        </form></div>
+      <div class="card"><div class="card-h"><div class="t"><h3>📉 Diferencia físico vs. sistema</h3><span class="sub">Positivo: sobra respecto del sistema · negativo: falta</span></div></div><div class="chart"><canvas id="chInv"></canvas></div></div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>📋 Historial de controles</h3><span class="sub">Incluye los controles de las 6:00 y los inventarios anteriores de la planilla</span></div></div>
+      ${l.length ? tabla(l.slice(0, 12)) : '<div class="empty">📭 Sin controles cargados</div>'}
+      ${l.length > 12 ? `<div class="pie-card">${btnVerTodos('invAll', l.length, 'Todos los controles')}</div>` : ''}</div>
+  </section>`;
+  $('segInv').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.invIns = b.dataset.ins; vistaInventario(); }; });
+  requestAnimationFrame(() => moverPill($('segInv')));
+  if ($('invUni')) $('invUni').onchange = ev => { ST.invUni = ev.target.value; vistaInventario(); };
+  app().querySelectorAll('[data-vertodos]').forEach(b => { b.onclick = () => { const v = ST.verTodos[b.dataset.vertodos]; if (v) verTodos(v[0], v[1]); }; });
+  app().querySelectorAll('[data-anular]').forEach(b => {
+    b.onclick = async () => {
+      if (!confirm('¿Anular este control? Queda registrado como anulado en la planilla.')) return;
+      guardando(true, 'Anulando…');
+      try { toast(await apiPost({ accion: 'anularControlInv', id: b.dataset.anular }), 'ok'); guardando(false); await cargar(true); } catch (err) { toast(err.message, 'bad'); } finally { guardando(false); }
+    };
+  });
+  const cron = conPct.slice().reverse().slice(-40);
+  grafico('chInv', {
+    type: 'bar',
+    data: { labels: cron.map(c => fFecha(c.f).slice(0, 5) + (c.hora ? ' ' + c.hora : '')), datasets: [{ data: cron.map(c => c.difPct), borderRadius: 3, backgroundColor: cron.map(c => Math.abs(c.difPct) <= 2 ? cv('--ok') : Math.abs(c.difPct) <= 5 ? cv('--warn') : cv('--bad')) }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: t => (t.raw > 0 ? '+' : '') + fmt(t.raw, 1) + ' %' } } }, scales: { x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }, grid: { display: false } }, y: { ticks: { callback: v => v + ' %' } } } }
+  });
+  const unidad = () => id === 'stretch' ? $('iUni').value : (id === 'cal' ? 'bolsas' : 'u');
+  const prev = () => {
+    const f = $('iFecha').value, h = $('iHora').value, q = parseFloat($('iCant').value), t = $('iTurno').value;
+    $('iAplWrap').style.display = h === '06:00' ? '' : 'none';
+    const fU = unidad() === 'bob' ? fb : 1;
+    const e = f && h ? estimarSistema(id, x, f, h, { consTurno: t === '' ? null : +t * fU, ingInc: $('iIng').checked }) : null;
+    if (!e) { $('iPrev').innerHTML = '<p class="nota">Completá fecha y hora para ver la estimación del sistema.</p>'; return; }
+    const u = unidad() === 'bob' ? 'bob.' : (unidad() === 'kg' ? 'kg' : I.u), k = v => fmt(v / fU, fU === 1 ? I.dec : 1);
+    const T = ['T1', 'T2', 'T3'], iT = T.indexOf(e.turno);
+    const usoT = T.map((tt, i) => i < iT ? e.turnos[tt] : i === iT ? e.turnos[tt] * e.avance : 0);
+    const fis = isFinite(q) ? q * fU : null, dif = fis === null ? null : fis - e.sist;
+    $('iPrev').innerHTML = `<div class="inv-prev">
+      <div class="inv-tl">${T.map((tt, i) => `<div class="${i < iT ? 'lleno' : i === iT ? 'curso' : ''}"><b>${tt}</b><small>${TURNOS.find(z => z.t === tt).txt}</small><span style="--p:${i < iT ? 100 : i === iT ? Math.round(e.avance * 100) : 0}%"></span></div>`).join('')}</div>
+      <table class="inv-des"><tbody>
+        <tr><td>Stock al inicio del día productivo (22:00 del ${fFecha(isoDn(dn(e.dia) - 1)).slice(0, 5)})</td><td class="n">${k(e.ini)}</td></tr>
+        ${e.ing || e.env ? `<tr><td>+ ingresos − envíos del día</td><td class="n">${k(e.ing - e.env)}</td></tr>` : ''}
+        ${T.map((tt, i) => usoT[i] ? `<tr><td>− consumo ${tt}${i === iT ? ` (${fmt(e.avance * 100, 0)} % del turno)` : ''}${e.estimado ? ' · estimado' : ''}</td><td class="n">${k(usoT[i])}</td></tr>` : '').join('')}
+        ${e.desc ? `<tr><td>− descarte proporcional</td><td class="n">${k(e.desc)}</td></tr>` : ''}
+        <tr class="total"><td>Sistema estimado a las ${h}</td><td class="n">${k(e.sist)} ${u}</td></tr>
+        ${fis !== null ? `<tr><td>Conteo físico</td><td class="n">${k(fis)} ${u}</td></tr><tr class="total"><td>Diferencia</td><td class="n"><span class="tag t-${col(100 * dif / e.sist)}">${dif > 0 ? '+' : ''}${k(dif)} ${u} · ${fmt(100 * dif / e.sist, 1)} %</span></td></tr>` : ''}
+      </tbody></table>
+      ${e.estimado ? '<p class="nota">El consumo de ese día todavía no está cargado: se usa el consumo típico de ese día de la semana. La comparación se recalcula sola cuando se cargue el consumo real.</p>' : ''}</div>`;
+  };
+  ['iFecha', 'iHora', 'iCant', 'iTurno', 'iIng'].concat(id === 'stretch' ? ['iUni'] : []).forEach(k => { $(k).oninput = prev; $(k).onchange = prev; });
+  prev();
+  $('formInv').onsubmit = async ev => {
+    ev.preventDefault();
+    const b = ev.submitter || ev.target.querySelector('button[type=submit]');
+    b.disabled = true;
+    guardando(true, 'Guardando control…');
+    try {
+      toast(await apiPost({ accion: 'controlInv', insumo: id, fecha: $('iFecha').value, hora: $('iHora').value, cantidad: $('iCant').value, unidad: unidad(), consTurno: $('iTurno').value, ingInc: $('iIng').checked, resp: $('iResp').value, obs: $('iObs').value, aplicar6: $('iHora').value === '06:00' && $('iApl').checked }), 'ok');
+      guardando(false);
+      await cargar(true);
+    } catch (err) { toast(err.message, 'bad'); b.disabled = false; } finally { guardando(false); }
+  };
+}
+
+function vistaPedidos() {
+  const M = ST.modelo;
+  const todos = ORDEN.flatMap(id => (M[id].pedidos || []).map(p => Object.assign({ ins: id }, p))).sort((a, b) => (a.f < b.f ? 1 : a.f > b.f ? -1 : (a.registrado < b.registrado ? 1 : -1)));
+  const fl = ST.pedFiltro || 'Pendiente';
+  const l = fl === 'todos' ? todos : todos.filter(p => p.estado === fl);
+  const idSel = ST.pedIns && ORDEN.indexOf(ST.pedIns) >= 0 ? ST.pedIns : ORDEN[0];
+  const provs = (ST.datos && ST.datos.proveedores ? ST.datos.proveedores : []).filter(p => p.insumo.toLowerCase().indexOf(INSUMOS[idSel].nombre.toLowerCase().slice(0, 4)) >= 0).map(p => p.proveedor);
+  const unis = [{ n: INSUMOS[idSel].u }].concat(unidadesPedido(idSel).filter(o => o.n !== INSUMOS[idSel].u && o.f !== 1));
+  const tag = e => `<span class="tag ${e === 'Pendiente' ? 't-warn' : e === 'Recibido' ? 't-ok' : 't-mut'}">${e}</span>`;
+  $('adm').innerHTML = `<div class="grid g2">
+    <div class="card"><div class="card-h"><div class="t"><h3>🧾 Registrar pedido cargado en Finnegans</h3><span class="sub">Día en que se cargó el pedido en el sistema y su número.</span></div></div>
+      <form class="form" id="formPed" autocomplete="off">
+        <label class="f">Insumo<select id="pIns">${ORDEN.map(i => `<option value="${i}" ${i === idSel ? 'selected' : ''}>${INSUMOS[i].nombre}</option>`).join('')}</select></label>
+        <label class="f">Fecha de carga en Finnegans<input type="date" id="pFecha" value="${hoyLocal()}" max="${hoyLocal()}" required></label>
+        <label class="f">Nº de pedido<input id="pNum" inputmode="numeric" pattern="\\d{4,5}" minlength="4" maxlength="5" placeholder="4 o 5 dígitos" required></label>
+        <label class="f">Cantidad (opcional)<span class="ui-inline"><input type="number" id="pCant" min="0" step="any" inputmode="decimal"><select id="pUni">${unis.map(o => `<option>${esc(o.n)}</option>`).join('')}</select></span></label>
+        <label class="f">Proveedor (opcional)<input id="pProv" list="pProvs" maxlength="80"><datalist id="pProvs">${provs.map(p => `<option value="${esc(p)}">`).join('')}</datalist></label>
+        <label class="f">Observación<input id="pObs" maxlength="300" placeholder="Opcional"></label>
+        <div class="full acciones" style="margin-top:0"><button class="btn pri" type="submit">💾 Guardar pedido</button></div>
+      </form></div>
+    <div class="card"><div class="card-h"><div class="t"><h3>📦 Pedidos</h3><span class="sub">${todos.filter(p => p.estado === 'Pendiente').length} pendientes de recibir</span></div>
+      <div class="seg" id="segPed">${[['Pendiente', 'Pendientes'], ['Recibido', 'Recibidos'], ['todos', 'Todos']].map(([k, n]) => `<button data-f="${k}" class="${k === fl ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      <div class="tw"><table><thead><tr><th>Nº</th><th>Insumo</th><th>Carga Finnegans</th><th class="n">Cantidad</th><th>Proveedor</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${l.length ? l.slice(0, 60).map(p => `<tr><td><b>${esc(p.numero)}</b></td><td>${INSUMOS[p.ins].nombre}</td><td>${fFecha(p.f)}<br><small class="muted">hace ${fmt(dn(M.hoy) - dn(p.f))} días</small></td><td class="n">${p.cant ? fmt(p.cant) + ' ' + esc(p.unidad) : '—'}</td><td>${esc(p.prov || '—')}${p.obs ? `<br><small class="muted">${esc(p.obs)}</small>` : ''}</td><td>${tag(p.estado)}${p.fEstado ? `<br><small class="muted">${fFecha(p.fEstado)}</small>` : ''}</td>
+        <td class="n">${p.estado === 'Pendiente' ? `<button class="btn sm pri" data-pe="${esc(p.id)}" data-e="Recibido" type="button">Recibido</button> <button class="btn sm dan" data-pe="${esc(p.id)}" data-e="Anulado" type="button" aria-label="Anular">✕</button>` : `<button class="btn sm" data-pe="${esc(p.id)}" data-e="Pendiente" type="button">Reabrir</button>`}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty">Sin pedidos en esta vista</div></td></tr>'}
+      </tbody></table></div></div></div>`;
+  $('pIns').onchange = ev => { ST.pedIns = ev.target.value; vistaPedidos(); };
+  $('segPed').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.pedFiltro = b.dataset.f; vistaPedidos(); }; });
+  requestAnimationFrame(() => moverPill($('segPed')));
+  $('pNum').oninput = ev => { ev.target.value = ev.target.value.replace(/\D/g, '').slice(0, 5); };
+  $('formPed').onsubmit = async ev => {
+    ev.preventDefault();
+    if (!/^\d{4,5}$/.test($('pNum').value)) { toast('El número de pedido debe tener 4 o 5 dígitos', 'warn'); return; }
+    const b = ev.submitter || ev.target.querySelector('button[type=submit]');
+    b.disabled = true;
+    guardando(true, 'Guardando pedido…');
+    try {
+      toast(await apiPost({ accion: 'pedido', insumo: $('pIns').value, fecha: $('pFecha').value, numero: $('pNum').value, cantidad: $('pCant').value, unidad: $('pUni').value, proveedor: $('pProv').value, obs: $('pObs').value }), 'ok');
+      guardando(false);
+      await cargar(true);
+    } catch (err) { toast(err.message, 'bad'); b.disabled = false; } finally { guardando(false); }
+  };
+  $('adm').querySelectorAll('[data-pe]').forEach(b => {
+    b.onclick = async () => {
+      if (b.dataset.e === 'Anulado' && !confirm('¿Anular este pedido?')) return;
+      b.disabled = true;
+      guardando(true, 'Actualizando pedido…');
+      try { toast(await apiPost({ accion: 'estadoPedido', id: b.dataset.pe, estado: b.dataset.e }), 'ok'); guardando(false); await cargar(true); } catch (err) { toast(err.message, 'bad'); b.disabled = false; } finally { guardando(false); }
     };
   });
 }
@@ -1462,7 +1656,7 @@ async function cargarListaUsuarios() {
 function vistaAdmin() {
   const s = sesion();
   if (!s) { vistaLogin(); return; }
-  const secs = ADMIN_SEC.filter(x => (!x.admin || esAdmin()) && (!x.reg || puedeRegistrar()) && (!x.sup || puedeAvisar()));
+  const secs = ADMIN_SEC.filter(x => (!x.admin || esAdmin()) && (!x.reg || puedeRegistrar()) && (!x.sup || puedeAvisar()) && (!x.ped || permiso('pedidos')));
   if (!secs.find(x => x.id === ST.admSec)) ST.admSec = puedeRegistrar() ? 'registrar' : puedeAvisar() ? 'avisar' : 'cuenta';
   const rolTxt = rolNombre(s.rol);
   app().innerHTML = `<section class="vista">
@@ -1471,7 +1665,7 @@ function vistaAdmin() {
     <div id="adm"></div></section>`;
   $('segAdm').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.admSec = b.dataset.sec; vistaAdmin(); }; });
   requestAnimationFrame(() => moverPill($('segAdm')));
-  const v = { registrar: vistaRegistrar, mails: vistaMails, pantalla: vistaPantalla, roles: vistaRoles, avisar: vistaAvisar, avisos: vistaAvisos, reposicion: vistaReposicion, usuarios: vistaUsuarios, conexion: vistaConexion, cuenta: vistaCuenta }[ST.admSec];
+  const v = { registrar: vistaRegistrar, pedidos: vistaPedidos, mails: vistaMails, pantalla: vistaPantalla, roles: vistaRoles, avisar: vistaAvisar, avisos: vistaAvisos, reposicion: vistaReposicion, usuarios: vistaUsuarios, conexion: vistaConexion, cuenta: vistaCuenta }[ST.admSec];
   v();
 }
 
@@ -1826,8 +2020,8 @@ function vistaSinDatos() {
 function vistaRestringida(v) {
   app().innerHTML = `<section class="vista login-wrap"><div class="card login">
     <span class="logo-tile"><img src="img/logo-cmp.png" alt=""></span>
-    <div class="eyebrow">Acceso con usuario</div><h2>${ICO.candado} ${v === 'informe' ? 'Informes' : 'Movimientos'}</h2>
-    <p class="sub">Esta sección está disponible para operadores, Responsable de Compras y administradores. Ingresá con tu usuario para verla.</p>
+    <div class="eyebrow">Acceso con usuario</div><h2>${ICO.candado} ${{ informe: 'Informes', movimientos: 'Movimientos', inventario: 'Inventarios' }[v] || 'Sección restringida'}</h2>
+    <p class="sub">${sesion() ? 'Tu usuario no tiene permiso para esta sección. Pedíselo al administrador.' : 'Esta sección necesita un usuario con permiso. Ingresá para verla.'}</p>
     <a class="btn pri" href="#/admin">Ingresar</a></div></section>`;
 }
 
@@ -1848,6 +2042,7 @@ function render() {
   else if ((v === 'informe' && !verInformes()) || (v === 'movimientos' && !verMovimientos())) vistaRestringida(v);
   else if (v === 'informe') vistaInforme();
   else if (v === 'movimientos') vistaMovimientos();
+  else if (v === 'inventario') { if (verInventario()) vistaInventario(); else vistaRestringida(v); }
   else if (v === 'admin') vistaAdmin();
 }
 
