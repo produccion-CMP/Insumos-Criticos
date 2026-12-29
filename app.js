@@ -176,6 +176,39 @@ function alternarTema() {
 }
 
 function destruir(id) { if (ST.charts[id]) { ST.charts[id].destroy(); delete ST.charts[id]; } }
+function pluginPedidos(id, fechas) {
+  const x = ST.modelo[id];
+  const peds = (x.pedidos || []).filter(p => p.estado !== 'Anulado' && fechas.indexOf(p.f) >= 0);
+  const recs = {};
+  (x.recepciones || []).forEach(r => { if (fechas.indexOf(r.f) >= 0) recs[r.f] = (recs[r.f] || 0) + r.cant; });
+  return {
+    id: 'marcasPedidos',
+    afterDatasetsDraw(ch) {
+      const { ctx, chartArea: a, scales } = ch;
+      const sx = scales.x;
+      if (!a || !sx) return;
+      ctx.save();
+      const colP = cv('--warn') || '#c98a00', colR = cv('--ok') || '#2e8b57';
+      peds.forEach((p, k) => {
+        const px = sx.getPixelForValue(fechas.indexOf(p.f));
+        ctx.strokeStyle = colP; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = colP; ctx.font = '700 10px ' + (cv('--font') || 'sans-serif');
+        const t = 'Ped. ' + p.numero, w = ctx.measureText(t).width;
+        const tx = Math.min(Math.max(px - w / 2, a.left), a.right - w);
+        ctx.fillText(t, tx, a.top + 11 + (k % 2) * 12);
+      });
+      Object.keys(recs).forEach(f => {
+        const px = sx.getPixelForValue(fechas.indexOf(f));
+        ctx.fillStyle = colR;
+        ctx.beginPath(); ctx.moveTo(px, a.bottom - 9); ctx.lineTo(px - 5, a.bottom); ctx.lineTo(px + 5, a.bottom); ctx.closePath(); ctx.fill();
+      });
+      ctx.restore();
+    }
+  };
+}
+
 function destruirTodos() { Object.keys(ST.charts).forEach(destruir); }
 
 function grafico(id, cfg) {
@@ -363,9 +396,13 @@ function alertas() {
   ORDEN.forEach(id => {
     const x = M[id], I = INSUMOS[id];
     const pp0 = pedidosPendientes(x)[0];
-    const notaPed = pp0 ? ` Pedido Nº ${pp0.numero} cargado en Finnegans el ${fFecha(pp0.f).slice(0, 5)}, pendiente de recibir.` : '';
+    const notaPed = pp0 ? ` Pedido Nº ${pp0.numero} cargado en Finnegans el ${fFecha(pp0.f).slice(0, 5)}${pp0.saldo !== null ? `, saldo ${fmt(pp0.saldo)} ${I.u}` : ', pendiente de recibir'}.` : '';
     if (x.estado === 'bad') al.push(['bad', '🚨', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del stock de seguridad (${fmt(x.ss)} ${I.u}). Cobertura de ${fmt(x.cobertura, 1)} días.${notaPed}`]);
-    else if (x.estado === 'warn') al.push(['warn', '🛒', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del punto de pedido (${fmt(x.pp)} ${I.u}).${notaPed || ' Lanzar pedido.'}`]);
+    else if (x.estado === 'warn') {
+      const pos = posicionInv(x);
+      if (pos !== null && pos > x.pp) al.push(['info', '📦', `${I.nombre}: ${fmt(x.stock)} ${I.u}, bajo el punto de pedido (${fmt(x.pp)} ${I.u}), pero cubierto por pedidos abiertos: ${fmt(enPedido(x))} ${I.u} por recibir.${notaPed}`]);
+      else al.push(['warn', '🛒', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del punto de pedido (${fmt(x.pp)} ${I.u}).${notaPed ? notaPed + ' El saldo por recibir no alcanza: revisar si hace falta otro pedido.' : ' Lanzar pedido.'}`]);
+    }
     if (x.ultimo && dn(M.hoy) - dn(x.ultimo.f) > 2) al.push(['warn', '🕒', `${I.nombre}: el último dato de stock es del ${fFecha(x.ultimo.f)}.`]);
     const ctrl = ultimoControl(x);
     if (verInventario() && (!ctrl || dn(M.hoy) - dn(ctrl.f) > 14)) al.push(['info', '🔍', `${I.nombre}: ${ctrl ? 'el último control físico fue el ' + fFecha(ctrl.f) : 'no hay controles físicos registrados'}.`]);
@@ -374,7 +411,8 @@ function alertas() {
   if (wd >= 3 && wd <= 5) ORDEN.forEach(id => {
     const x = M[id], I = INSUMOS[id];
     const p = proyeccionFinde(x, M.fin, M.hoy, LS.get('ic_feriados', []), x.est ? x.est.nivel : 95);
-    if (p && p.cruza && !pedidosPendientes(x).length) al.push(['warn', '📅', `${I.nombre}: llegaría al punto de pedido ${p.fechaEsp ? 'el ' + fFecha(p.fechaEsp).slice(0, 5) : 'antes del ' + fFecha(p.reabre).slice(0, 5)}, antes de poder comprar (${fFecha(p.reabre).slice(0, 5)}). Probabilidad ${pct(p.prob)}: conviene pedir antes del fin de semana.`]);
+    const pa = pedidosPendientes(x)[0];
+    if (p && p.cruza) al.push(['warn', '📅', `${I.nombre}: llegaría al punto de pedido ${p.fechaEsp ? 'el ' + fFecha(p.fechaEsp).slice(0, 5) : 'antes del ' + fFecha(p.reabre).slice(0, 5)}, antes de poder comprar (${fFecha(p.reabre).slice(0, 5)}). Probabilidad ${pct(p.prob)}: ${pa ? `coordinar una entrega del pedido Nº ${pa.numero}${pa.saldo ? ' (saldo ' + fmt(pa.saldo) + ' ' + I.u + ')' : ''} antes del fin de semana.` : 'conviene pedir antes del fin de semana.'}`]);
   });
   const tar = {};
   M.tarimas.serie.forEach(r => { tar[r.f] = r.cons; });
@@ -424,7 +462,7 @@ const AYUDA = {
   deptos: ['Consumo por departamento', 'Litros y L/día de cada departamento. Cada unidad cuenta en el departamento de su último registro. Var.: L/día del período contra el L/día del período comparado.'],
   unidadesGas: ['Consumo por unidad', 'L/día = litros ÷ días calendario del período. L/día activo = litros ÷ días desde la primera carga de la unidad (gris si son menos de 30 días). Días entre cargas = días activos ÷ despachos. L/h (máquinas) y km/L (camiones) se estiman con horómetro u odómetro, descartando lecturas incoherentes.'],
   proveedores: ['Ingresos por proveedor', 'Cantidad recibida, entregas y participación de cada proveedor en el período.'],
-  stock: ['Evolución del stock', 'Stock de fin de día. Las líneas punteadas son el punto de pedido y el stock de seguridad vigentes hoy.'],
+  stock: ['Evolución del stock', 'Stock de fin de día. Las líneas punteadas horizontales son el punto de pedido y el stock de seguridad vigentes hoy. Las líneas verticales naranjas marcan el día en que se cargó cada pedido en Finnegans (con su número) y los triángulos verdes, las recepciones asignadas a pedidos.'],
   mensual: ['Consumo diario por mes', 'Consumo del mes ÷ días del mes con datos. Las barras del período elegido están resaltadas.'],
   cargas: ['Cargas de cisterna', 'Litros descargados por el proveedor en la cisterna, registrados en Cargas_y_Ajustes.']
 };
@@ -675,7 +713,7 @@ function vistaInsumo(id) {
     <div class="barra-per"><div class="seg" id="segPer">${segP}</div><div class="hero-acc">${btnGlosario()}${btnImprimir(id, 'Imprimir informe de ' + I.nombre)}</div></div>${ST.per === 'rango' ? controlRangoHtml() : ''}<p class="rango">🗓️ ${rango}</p>
     <div class="kpis stagger">${ks.map((h, i) => h.replace('class="kpi', `style="--i:${i}" class="kpi`)).join('')}</div>
     <div class="grid g2">
-      ${cardHtml('📦 Evolución del stock', id === 'gasoil' ? `Disponible, sin la reserva de ${fmt(ST.datos.params.reservaCisterna)} L` : 'Con punto de pedido y stock de seguridad actuales', '<div class="chart lg"><canvas id="chStock"></canvas></div>', '', 'stock')}
+      ${cardHtml('📦 Evolución del stock', (id === 'gasoil' ? `Disponible, sin la reserva de ${fmt(ST.datos.params.reservaCisterna)} L` : 'Con punto de pedido y stock de seguridad actuales') + ((x.pedidos || []).length ? ' · ┆ pedido cargado · ▲ recepción' : ''), '<div class="chart lg"><canvas id="chStock"></canvas></div>', '', 'stock')}
       ${cardHtml('📊 Consumo diario por mes', `${u}/día · resaltado el período elegido`, '<div class="chart lg"><canvas id="chMensual"></canvas></div>', '', 'mensual')}
     </div>
     <div id="esp"></div>
@@ -691,6 +729,7 @@ function vistaInsumo(id) {
   const s = x.serie.filter(r => r.f >= p.a && r.f <= p.b && r.stock !== null && r.stock !== undefined);
   grafico('chStock', {
     type: 'line',
+    plugins: [pluginPedidos(id, s.map(r => r.f))],
     data: { labels: s.map(r => fFecha(r.f).slice(0, 6) + r.f.slice(2, 4)), datasets: [
       { label: 'Stock', data: s.map(r => r.stock), borderColor: ci, borderWidth: 2, pointRadius: 0, fill: true, tension: 0,
         backgroundColor: ctx => { const { ctx: g, chartArea: a } = ctx.chart; if (!a) return alfa(ci, .15); const gr = g.createLinearGradient(0, a.top, 0, a.bottom); gr.addColorStop(0, alfa(ci, .35)); gr.addColorStop(1, alfa(ci, .02)); return gr; } },
@@ -936,6 +975,11 @@ function campoHtml(c, op, ins) {
     }
     case 'provTexto': return '<label class="f">🏷️ Proveedor<input type="text" name="proveedor" maxlength="80"></label>';
     case 'remito': return '<label class="f">🧾 Remito<input type="text" name="remito" maxlength="40"></label>';
+    case 'pedido': {
+      const ps = ST.modelo ? pedidosPendientes(ST.modelo[ins]).slice().sort((a, b) => (a.f < b.f ? -1 : 1)) : [];
+      const sel = ST.regPedido && ps.some(p => p.id === ST.regPedido) ? ST.regPedido : (ps[0] ? ps[0].id : '');
+      return `<label class="f">📦 Pedido Finnegans<select name="pedido"><option value="">(sin pedido)</option>${ps.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.periodo ? ' · ' + fMes(p.periodo) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) + ' ' + INSUMOS[ins].u : ''}</option>`).join('')}</select></label>`;
+    }
     case 'obs': return '<label class="f w2">💬 Observaciones<input type="text" name="obs" maxlength="200"></label>';
     case 'sobrescribir': return '<label class="chk full"><span class="switch"><input type="checkbox" name="sobrescribir"><span></span></span>Sobrescribir si ya hay un consumo cargado</label>';
     default: return '';
@@ -1038,6 +1082,7 @@ async function enviar(e, ins, op) {
   try {
     const msg = await apiPost(p);
     toast(msg || 'Registrado', 'ok');
+    ST.regPedido = null;
     await cargar(true);
   } catch (err) {
     toast(err.message, 'bad');
@@ -1117,7 +1162,8 @@ function vistaReposicion() {
       <div class="rep-col">
         <section class="card rep-paso"><h3><span class="n">1</span> Situación actual</h3>
           <div class="calc c4"><div><span>Stock</span><b>${fmt(aU(x.stock), dU)}</b><small>${uTxt}</small></div><div><span>Consumo medio</span><b>${fmt(medio, I.dec)}</b><small>${I.u}/día</small></div><div><span>σ diaria</span><b>${fmt(x.sigma, I.dec)}</b><small>${I.u}/día</small></div><div><span>Cobertura</span><b>${fmt(x.cobertura, 1)}</b><small>días</small></div></div>
-          <p class="nota">Consumo medio y σ de los últimos ${I.medio.dias} días (${I.medio.metodo === 'mediana' ? 'días con consumo' : 'todos los días'}).</p></section>
+          ${enPedido(x) ? `<div class="calc c2" style="margin-top:8px"><div><span>En pedidos abiertos</span><b>${fmt(aU(enPedido(x)), dU)}</b><small>${uTxt} · saldo por recibir</small></div><div><span>Posición de inventario</span><b>${fmt(aU(posicionInv(x)), dU)}</b><small>${uTxt} · stock + en pedidos</small></div></div>` : ''}
+          <p class="nota">Consumo medio y σ de los últimos ${I.medio.dias} días (${I.medio.metodo === 'mediana' ? 'días con consumo' : 'todos los días'}).${enPedido(x) ? ' «Pedir» compara la posición de inventario con el punto de pedido, para no volver a pedir lo que ya está pedido.' : ''}</p></section>
         <section class="card rep-paso"><h3><span class="n">2</span> Abastecimiento</h3>
           <div class="est-grid">
             <label class="f">Lead time normal (días)${num('ltN', e.ltN, 0.5)}</label>
@@ -1125,6 +1171,7 @@ function vistaReposicion() {
             <label class="f">Nivel de servicio (%)${num('nivel', e.nivel, 0.1)}</label>
             <label class="f">Ciclo entre pedidos (días)${num('ciclo', e.ciclo, 1)}</label>
           </div>
+          ${(() => { const sa = statsAbastecimiento(x); return sa.lt1.n ? `<div class="lt-obs"><span>⏱️ Observado en ${sa.lt1.n} pedido${sa.lt1.n === 1 ? '' : 's'}: 1ª entrega a los <b>${fmt(sa.lt1.media, 1)}</b> días en promedio${sa.lt1.sd !== null ? ' (σ ' + fmt(sa.lt1.sd, 1) + ')' : ''}, P90 <b>${fmt(sa.lt1.p90, 1)}</b>, máximo ${fmt(sa.lt1.max)}.</span><button class="btn sm" type="button" id="repLtObs" data-n="${Math.round(sa.lt1.media * 2) / 2}" data-m="${Math.ceil(Math.max(sa.lt1.p90, sa.lt1.media))}">Usar observado</button></div>` : '<p class="nota">Cuando se carguen pedidos con sus recepciones, acá aparece el lead time observado.</p>'; })()}
           <details class="formula"><summary>¿Cómo se calcula?</summary><p class="nota">z = inversa de la normal del nivel de servicio · SS = z·σ·√LT + consumo·(LT máx − LT) · PP = consumo·LT + SS · Stock máximo teórico = PP + consumo·ciclo.</p></details></section>
         <section class="card rep-paso"><h3><span class="n">3</span> Política de pedido</h3>
           <div class="radio-fila"><label><input type="radio" name="tipoP" value="max" ${pol.tipo !== 'fijo' ? 'checked' : ''}> Completar hasta un stock máximo</label><label><input type="radio" name="tipoP" value="fijo" ${pol.tipo === 'fijo' ? 'checked' : ''}> Cantidad fija por pedido</label></div>
@@ -1162,7 +1209,8 @@ function vistaReposicion() {
     const cell = v => v === null || v === undefined || !isFinite(v) ? '—' : fmt(aU(v), dU);
     const pedT = T ? cantidadPedido(id, x, T.pp, T.maxN, T.pp, tipo(), fija, unidad(), R('mult')) : null;
     const pedV = cantidadPedido(id, x, ppV, maxV, ppV, tipo(), fija, unidad(), R('mult'));
-    const hoyP = cantidadPedido(id, x, ppV, maxV, x.stock, tipo(), fija, unidad(), R('mult'));
+    const posI = posicionInv(x);
+    const hoyP = cantidadPedido(id, x, ppV, maxV, posI, tipo(), fija, unidad(), R('mult'));
     const bajo = hoyP && hoyP.bajoPP;
     const pr = proyeccion(x.stock, medio, x.sigma, R('ltN') || 7, R('nivel') || 95);
     const pedTxt = r => r ? `${r.txt}${r.o && r.o.f !== 1 ? `<small>≈ ${fmt(r.base)} ${I.u}</small>` : ''}` : '—';
@@ -1182,6 +1230,7 @@ function vistaReposicion() {
       </div>`;
   };
   $('adm').querySelectorAll('[data-r], input[name="tipoP"]').forEach(el => { el.oninput = calc; el.onchange = calc; });
+  if ($('repLtObs')) $('repLtObs').onclick = ev => { $('adm').querySelector('[data-r="ltN"]').value = ev.currentTarget.dataset.n; $('adm').querySelector('[data-r="ltMax"]').value = ev.currentTarget.dataset.m; calc(); toast('Lead time observado cargado. Guardá los cambios para usarlo.', 'ok'); };
   calc();
   $('repAplicar').onclick = () => {
     if (!T) { toast('Completá primero el paso 2 (abastecimiento)', 'warn'); return; }
@@ -1453,29 +1502,41 @@ function vistaInventario() {
 function vistaPedidos() {
   const M = ST.modelo;
   const todos = ORDEN.flatMap(id => (M[id].pedidos || []).map(p => Object.assign({ ins: id }, p))).sort((a, b) => (a.f < b.f ? 1 : a.f > b.f ? -1 : (a.registrado < b.registrado ? 1 : -1)));
-  const fl = ST.pedFiltro || 'Pendiente';
-  const l = fl === 'todos' ? todos : todos.filter(p => p.estado === fl);
+  const fl = ST.pedFiltro || 'abiertos';
+  const l = fl === 'todos' ? todos : fl === 'abiertos' ? todos.filter(p => p.abierto) : todos.filter(p => p.estado === fl);
   const idSel = ST.pedIns && ORDEN.indexOf(ST.pedIns) >= 0 ? ST.pedIns : ORDEN[0];
-  const provs = (ST.datos && ST.datos.proveedores ? ST.datos.proveedores : []).filter(p => p.insumo.toLowerCase().indexOf(INSUMOS[idSel].nombre.toLowerCase().slice(0, 4)) >= 0).map(p => p.proveedor);
+  const provs = (ST.datos && ST.datos.proveedores ? ST.datos.proveedores : []).filter(p => p.insumo.toLowerCase().indexOf(INSUMOS[idSel].nombre.toLowerCase().slice(0, 4)) >= 0 && p.proveedor !== 'Envío').map(p => p.proveedor);
   const unis = [{ n: INSUMOS[idSel].u }].concat(unidadesPedido(idSel).filter(o => o.n !== INSUMOS[idSel].u && o.f !== 1));
-  const tag = e => `<span class="tag ${e === 'Pendiente' ? 't-warn' : e === 'Recibido' ? 't-ok' : 't-mut'}">${e}</span>`;
+  const tag = e => `<span class="tag ${e === 'Pendiente' ? 't-warn' : e === 'Parcial' ? 't-info' : e === 'Recibido' ? 't-ok' : 't-mut'}">${e}</span>`;
+  const mesSig = (() => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 7); })();
+  const avance = p => p.cantBase ? `<div class="ped-bar" title="${fmt(p.recibido)} de ${fmt(p.cantBase)}"><span style="width:${Math.min(100, 100 * p.recibido / p.cantBase)}%"></span></div><small class="muted">${fmt(p.recibido)} / ${fmt(p.cantBase)} ${INSUMOS[p.ins].u}${p.abierto && p.saldo ? ' · saldo ' + fmt(p.saldo) : ''}</small>` : (p.recibido ? `<small>${fmt(p.recibido)} ${INSUMOS[p.ins].u} recibidos</small>` : '<small class="muted">sin cantidad</small>');
+  const st = ORDEN.map(id => [id, statsAbastecimiento(M[id])]);
+  const d1 = v => v === null || v === undefined ? '—' : fmt(v, 1);
   $('adm').innerHTML = `<div class="grid g2">
-    <div class="card"><div class="card-h"><div class="t"><h3>🧾 Registrar pedido cargado en Finnegans</h3><span class="sub">Día en que se cargó el pedido en el sistema y su número.</span></div></div>
+    <div class="card"><div class="card-h"><div class="t"><h3>🧾 Registrar pedido cargado en Finnegans</h3><span class="sub">Día de carga en el sistema, número y, si querés, cantidad y mes del pedido.</span></div></div>
       <form class="form" id="formPed" autocomplete="off">
         <label class="f">Insumo<select id="pIns">${ORDEN.map(i => `<option value="${i}" ${i === idSel ? 'selected' : ''}>${INSUMOS[i].nombre}</option>`).join('')}</select></label>
         <label class="f">Fecha de carga en Finnegans<input type="date" id="pFecha" value="${hoyLocal()}" max="${hoyLocal()}" required></label>
         <label class="f">Nº de pedido<input id="pNum" inputmode="numeric" pattern="\\d{4,5}" minlength="4" maxlength="5" placeholder="4 o 5 dígitos" required></label>
-        <label class="f">Cantidad (opcional)<span class="ui-inline"><input type="number" id="pCant" min="0" step="any" inputmode="decimal"><select id="pUni">${unis.map(o => `<option>${esc(o.n)}</option>`).join('')}</select></span></label>
+        <label class="f">Cantidad pedida<span class="ui-inline"><input type="number" id="pCant" min="0" step="any" inputmode="decimal" placeholder="para seguir el saldo"><select id="pUni">${unis.map(o => `<option>${esc(o.n)}</option>`).join('')}</select></span></label>
+        <label class="f">Mes del pedido (opcional)<input type="month" id="pPer" placeholder="${mesSig}"></label>
+        <label class="f">Entrega esperada (opcional)<input type="date" id="pEnt"></label>
         <label class="f">Proveedor (opcional)<input id="pProv" list="pProvs" maxlength="80"><datalist id="pProvs">${provs.map(p => `<option value="${esc(p)}">`).join('')}</datalist></label>
         <label class="f">Observación<input id="pObs" maxlength="300" placeholder="Opcional"></label>
         <div class="full acciones" style="margin-top:0"><button class="btn pri" type="submit">💾 Guardar pedido</button></div>
       </form></div>
-    <div class="card"><div class="card-h"><div class="t"><h3>📦 Pedidos</h3><span class="sub">${todos.filter(p => p.estado === 'Pendiente').length} pendientes de recibir</span></div>
-      <div class="seg" id="segPed">${[['Pendiente', 'Pendientes'], ['Recibido', 'Recibidos'], ['todos', 'Todos']].map(([k, n]) => `<button data-f="${k}" class="${k === fl ? 'on' : ''}">${n}</button>`).join('')}</div></div>
-      <div class="tw"><table><thead><tr><th>Nº</th><th>Insumo</th><th>Carga Finnegans</th><th class="n">Cantidad</th><th>Proveedor</th><th>Estado</th><th></th></tr></thead><tbody>
-      ${l.length ? l.slice(0, 60).map(p => `<tr><td><b>${esc(p.numero)}</b></td><td>${INSUMOS[p.ins].nombre}</td><td>${fFecha(p.f)}<br><small class="muted">hace ${fmt(dn(M.hoy) - dn(p.f))} días</small></td><td class="n">${p.cant ? fmt(p.cant) + ' ' + esc(p.unidad) : '—'}</td><td>${esc(p.prov || '—')}${p.obs ? `<br><small class="muted">${esc(p.obs)}</small>` : ''}</td><td>${tag(p.estado)}${p.fEstado ? `<br><small class="muted">${fFecha(p.fEstado)}</small>` : ''}</td>
-        <td class="n">${p.estado === 'Pendiente' ? `<button class="btn sm pri" data-pe="${esc(p.id)}" data-e="Recibido" type="button">Recibido</button> <button class="btn sm dan" data-pe="${esc(p.id)}" data-e="Anulado" type="button" aria-label="Anular">✕</button>` : `<button class="btn sm" data-pe="${esc(p.id)}" data-e="Pendiente" type="button">Reabrir</button>`}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty">Sin pedidos en esta vista</div></td></tr>'}
-      </tbody></table></div></div></div>`;
+    <div class="card"><div class="card-h"><div class="t"><h3>⏱️ Desempeño de abastecimiento</h3><span class="sub">Se calcula con los pedidos y las recepciones vinculadas. Mejora a medida que se cargan datos.</span></div></div>
+      <div class="tw"><table><thead><tr><th>Insumo</th><th class="n">Pedidos</th><th class="n">LT 1ª entrega [d]</th><th class="n">LT P90 / máx [d]</th><th class="n">LT completo [d]</th><th class="n">Entregas por pedido</th><th class="n">Entrega media</th><th class="n">Días entre entregas</th><th class="n">Ingresos vinculados</th></tr></thead><tbody>
+      ${st.map(([id, s]) => `<tr><td>${INSUMOS[id].nombre}</td><td class="n">${fmt(s.pedidos)}${s.abiertos ? ` <small class="muted">(${s.abiertos} abierto${s.abiertos === 1 ? '' : 's'})</small>` : ''}</td><td class="n">${s.lt1.n ? d1(s.lt1.media) + (s.lt1.sd !== null ? ' ± ' + d1(s.lt1.sd) : '') + ` <small class="muted">n=${s.lt1.n}</small>` : '—'}</td><td class="n">${s.lt1.n ? d1(s.lt1.p90) + ' / ' + fmt(s.lt1.max) : '—'}</td><td class="n">${s.ltT.n ? d1(s.ltT.media) : '—'}</td><td class="n">${d1(s.entregasPorPedido)}</td><td class="n">${s.tamEntrega ? fmt(s.tamEntrega) + ' ' + INSUMOS[id].u : '—'}</td><td class="n">${d1(s.intervalo)}</td><td class="n">${s.vinculados === null ? '—' : pct(s.vinculados)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="nota">LT 1ª entrega: días entre la carga en Finnegans y la primera recepción. LT completo: hasta la última recepción de un pedido terminado. Estos valores se pueden usar en Reposición como lead time.</p></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>📦 Pedidos</h3><span class="sub">${todos.filter(p => p.abierto).length} abiertos · las recepciones se asignan al pedido abierto más antiguo, salvo que elijas otro</span></div>
+    <div class="seg" id="segPed">${[['abiertos', 'Abiertos'], ['Recibido', 'Recibidos'], ['Anulado', 'Anulados'], ['todos', 'Todos']].map(([k, n]) => `<button data-f="${k}" class="${k === fl ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="tw"><table><thead><tr><th>Nº</th><th>Insumo</th><th>Carga Finnegans</th><th>Mes</th><th>Recibido</th><th class="n">Entregas</th><th class="n">LT 1ª [d]</th><th>Estado</th><th></th></tr></thead><tbody>
+    ${l.length ? l.slice(0, 80).map(p => `<tr><td><b>${esc(p.numero)}</b>${p.prov ? `<br><small class="muted">${esc(p.prov)}</small>` : ''}</td><td>${INSUMOS[p.ins].nombre}</td><td>${fFecha(p.f)}<br><small class="muted">hace ${fmt(dn(M.hoy) - dn(p.f))} días${p.entrega ? ' · esperado ' + fFecha(p.entrega).slice(0, 5) : ''}</small></td><td>${p.periodo ? fMes(p.periodo) : '—'}</td><td style="min-width:150px">${avance(p)}</td><td class="n">${p.recs.length ? `<button class="btn sm" data-det="${esc(p.id)}" type="button">${fmt(p.recs.length)}</button>` : '0'}</td><td class="n">${p.ltPrimera === null ? '—' : fmt(p.ltPrimera)}</td><td>${tag(p.estado)}${p.fEstado && !p.abierto ? `<br><small class="muted">${fFecha(p.fEstado)}</small>` : ''}</td>
+      <td class="n ped-acc">${p.abierto ? `${puedeRegistrar() ? `<button class="btn sm pri" data-rec="${esc(p.id)}" type="button" title="Registrar un ingreso asignado a este pedido">📥 Recepción</button>` : ''}<button class="btn sm" data-vinc="${esc(p.id)}" type="button" title="Asignar un ingreso ya cargado">🔗 Vincular</button><button class="btn sm" data-pe="${esc(p.id)}" data-e="Recibido" type="button" title="Cerrar el pedido aunque quede saldo">✔ Cerrar</button><button class="btn sm dan" data-pe="${esc(p.id)}" data-e="Anulado" type="button" aria-label="Anular">✕</button>` : `<button class="btn sm" data-pe="${esc(p.id)}" data-e="Pendiente" type="button">Reabrir</button>`}</td></tr>`).join('') : '<tr><td colspan="9"><div class="empty">Sin pedidos en esta vista</div></td></tr>'}
+    </tbody></table></div></div>`;
   $('pIns').onchange = ev => { ST.pedIns = ev.target.value; vistaPedidos(); };
   $('segPed').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.pedFiltro = b.dataset.f; vistaPedidos(); }; });
   requestAnimationFrame(() => moverPill($('segPed')));
@@ -1487,17 +1548,40 @@ function vistaPedidos() {
     b.disabled = true;
     guardando(true, 'Guardando pedido…');
     try {
-      toast(await apiPost({ accion: 'pedido', insumo: $('pIns').value, fecha: $('pFecha').value, numero: $('pNum').value, cantidad: $('pCant').value, unidad: $('pUni').value, proveedor: $('pProv').value, obs: $('pObs').value }), 'ok');
+      toast(await apiPost({ accion: 'pedido', insumo: $('pIns').value, fecha: $('pFecha').value, numero: $('pNum').value, cantidad: $('pCant').value, unidad: $('pUni').value, periodo: $('pPer').value, entrega: $('pEnt').value, proveedor: $('pProv').value, obs: $('pObs').value }), 'ok');
       guardando(false);
       await cargar(true);
     } catch (err) { toast(err.message, 'bad'); b.disabled = false; } finally { guardando(false); }
   };
+  const post = async (body, txt) => { const dl = $('dlgDetalle'); if (dl && dl.open) dl.close(); guardando(true, txt); try { toast(await apiPost(body), 'ok'); guardando(false); await cargar(true); } catch (err) { toast(err.message, 'bad'); } finally { guardando(false); } };
   $('adm').querySelectorAll('[data-pe]').forEach(b => {
-    b.onclick = async () => {
+    b.onclick = () => {
       if (b.dataset.e === 'Anulado' && !confirm('¿Anular este pedido?')) return;
-      b.disabled = true;
-      guardando(true, 'Actualizando pedido…');
-      try { toast(await apiPost({ accion: 'estadoPedido', id: b.dataset.pe, estado: b.dataset.e }), 'ok'); guardando(false); await cargar(true); } catch (err) { toast(err.message, 'bad'); b.disabled = false; } finally { guardando(false); }
+      if (b.dataset.e === 'Recibido' && !confirm('¿Cerrar el pedido? El saldo pendiente deja de contarse como stock en camino.')) return;
+      post({ accion: 'estadoPedido', id: b.dataset.pe, estado: b.dataset.e }, 'Actualizando pedido…');
+    };
+  });
+  $('adm').querySelectorAll('[data-rec]').forEach(b => {
+    b.onclick = () => {
+      const p = todos.find(z => z.id === b.dataset.rec);
+      ST.regIns = p.ins; ST.regOp = { tarimas: 'ingresoTarimas', stretch: 'ingresoStretch', cal: 'ingresoCal', gasoil: 'cargaGasoil' }[p.ins]; ST.regPedido = p.id; ST.admSec = 'registrar';
+      vistaAdmin();
+    };
+  });
+  $('adm').querySelectorAll('[data-det]').forEach(b => {
+    b.onclick = () => {
+      const p = todos.find(z => z.id === b.dataset.det);
+      verTodos(`📦 Recepciones del pedido Nº ${p.numero}`, `<div class="tw"><table><thead><tr><th>Fecha</th><th class="n">Cantidad [${INSUMOS[p.ins].u}]</th><th class="n">Días desde el pedido</th><th></th></tr></thead><tbody>${p.recs.map(r => `<tr><td>${fFecha(r.f)}</td><td class="n">${fmt(r.cant)}</td><td class="n">${fmt(dn(r.f) - dn(p.f))}</td><td class="n"><button class="btn sm dan" data-desv="${esc(r.id)}" type="button">Desvincular</button></td></tr>`).join('')}</tbody></table></div><p class="nota">Desvincular no borra el ingreso del stock: solo deja de contarlo para este pedido.</p>`);
+      document.querySelectorAll('[data-desv]').forEach(x => { x.onclick = () => { if (confirm('¿Desvincular esta recepción del pedido?')) post({ accion: 'anularRecepcion', id: x.dataset.desv }, 'Desvinculando…'); }; });
+    };
+  });
+  $('adm').querySelectorAll('[data-vinc]').forEach(b => {
+    b.onclick = () => {
+      const p = todos.find(z => z.id === b.dataset.vinc), x = M[p.ins];
+      const usados = new Set(ORDEN.flatMap(i => (M[i].recepciones || []).map(r => r.hoja + ':' + r.fila)));
+      const libres = (x.movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0 && m.f >= isoDn(dn(p.f) - 7) && !usados.has(m.hoja + ':' + m.fila)).sort((u1, u2) => (u1.f < u2.f ? -1 : 1));
+      verTodos(`🔗 Vincular ingresos al pedido Nº ${p.numero}`, libres.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th class="n">Cantidad [${INSUMOS[p.ins].u}]</th><th>Proveedor / remito</th><th></th></tr></thead><tbody>${libres.map(m => `<tr><td>${fFecha(m.f)}</td><td class="n">${fmt(m.cant)}</td><td>${esc([m.prov, m.remito].filter(Boolean).join(' · ') || '—')}</td><td class="n"><button class="btn sm pri" data-vh="${esc(m.hoja)}" data-vf="${m.fila}" type="button">Vincular</button></td></tr>`).join('')}</tbody></table></div><p class="nota">Ingresos de ${INSUMOS[p.ins].nombre.toLowerCase()} desde una semana antes del pedido que todavía no están asignados a ningún pedido.</p>` : '<div class="empty">No hay ingresos sin asignar desde la fecha del pedido</div>');
+      document.querySelectorAll('[data-vh]').forEach(z => { z.onclick = () => post({ accion: 'vincularRecepcion', pedidoId: p.id, hoja: z.dataset.vh, fila: +z.dataset.vf }, 'Vinculando…'); });
     };
   });
 }
@@ -1808,6 +1892,7 @@ function graficoStockInf(cid, id, p) {
   const sr = x.serie.filter(r => r.f >= p.a && r.f <= p.b && r.stock !== null && r.stock !== undefined);
   grafico(cid, {
     type: 'line',
+    plugins: [pluginPedidos(id, sr.map(r => r.f))],
     data: { labels: sr.map(r => fFecha(r.f).slice(0, 5) + (p.b.slice(0, 4) !== p.a.slice(0, 4) ? '/' + r.f.slice(2, 4) : '')), datasets: [
       { label: 'Stock', data: sr.map(r => r.stock), borderColor: ci, backgroundColor: alfa(ci, .18), fill: true, pointRadius: 0, borderWidth: 1.6 },
       { label: 'PP', data: sr.map(() => x.pp), borderColor: cv('--warn'), borderDash: [5, 3], pointRadius: 0, borderWidth: 1.2 },

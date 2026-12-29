@@ -171,8 +171,22 @@ function construirModelo(D) {
   ['tarimas', 'stretch', 'cal'].forEach(id => {
     M[id].controlesInv = (D.controlesInv || []).filter(r => r[1] === id && r[14] !== 'Anulado').map(r => ({ id: r[0], f: r[2], hora: r[3], fis: r[4], unidad: r[5], sistSnap: r[6], metodo: r[7], consTurno: r[8], ingInc: r[9] !== false, resp: r[10], obs: r[11], usuario: r[12], registrado: r[13] }));
   });
+  const recs = (D.recepciones || []).filter(r => r[10] !== 'Anulado').map(r => ({ id: r[0], pedidoId: r[1], numero: r[2], insumo: r[3], f: r[4], cant: r[5], hoja: r[6], fila: r[7], usuario: r[8], registrado: r[9] }));
   ORDEN.forEach(id => {
-    M[id].pedidos = (D.pedidos || []).filter(r => r[1] === id).map(r => ({ id: r[0], f: r[2], numero: r[3], cant: r[4], unidad: r[5], prov: r[6], obs: r[7], estado: r[8] || 'Pendiente', usuario: r[9], registrado: r[10], fEstado: r[11] }));
+    M[id].recepciones = recs.filter(r => r.insumo === id);
+    M[id].pedidos = (D.pedidos || []).filter(r => r[1] === id).map(r => {
+      const p = { id: r[0], f: r[2], numero: r[3], cant: r[4], unidad: r[5], prov: r[6], obs: r[7], estado: r[8] || 'Pendiente', usuario: r[9], registrado: r[10], fEstado: r[11], periodo: r[12] || '', entrega: r[13] || '', cantBase: r[14] !== undefined && r[14] !== null && r[14] !== '' ? r[14] : null };
+      if (p.cantBase === null && p.cant) { const o = unidadesPedido(id).find(u => u.n === p.unidad || u.id === p.unidad); p.cantBase = p.cant * (o ? o.f : 1); }
+      p.recs = M[id].recepciones.filter(x => x.pedidoId === p.id).sort((a, b) => (a.f < b.f ? -1 : 1));
+      p.recibido = sumar(p.recs, 'cant');
+      p.saldo = p.cantBase ? Math.max(p.cantBase - p.recibido, 0) : null;
+      p.primera = p.recs.length ? p.recs[0].f : null;
+      p.ultima = p.recs.length ? p.recs[p.recs.length - 1].f : null;
+      p.ltPrimera = p.primera ? dn(p.primera) - dn(p.f) : null;
+      p.ltTotal = p.ultima && (p.estado === 'Recibido' || (p.cantBase && p.recibido >= p.cantBase)) ? dn(p.ultima) - dn(p.f) : null;
+      p.abierto = p.estado === 'Pendiente' || p.estado === 'Parcial';
+      return p;
+    });
   });
   return M;
 }
@@ -389,7 +403,39 @@ function controlesUnificados(id, x) {
   return l.sort((a, b) => (a.f + (a.hora || '') < b.f + (b.hora || '') ? 1 : -1));
 }
 
-function pedidosPendientes(x) { return (x.pedidos || []).filter(p => p.estado === 'Pendiente'); }
+function pedidosPendientes(x) { return (x.pedidos || []).filter(p => p.estado === 'Pendiente' || p.estado === 'Parcial'); }
+
+function enPedido(x) { return sumar(pedidosPendientes(x).map(p => p.saldo || 0)); }
+
+function posicionInv(x) { return x.stock === null || x.stock === undefined ? null : x.stock + enPedido(x); }
+
+function percInterp(l, q) { if (!l.length) return null; const s = l.slice().sort((a, b) => a - b), i = (s.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); }
+
+function statsAbastecimiento(x) {
+  const ps = (x.pedidos || []).filter(p => p.estado !== 'Anulado');
+  const con = ps.filter(p => p.recs.length);
+  const lt1 = con.map(p => p.ltPrimera).filter(v => v !== null && v >= 0);
+  const ltT = ps.map(p => p.ltTotal).filter(v => v !== null && v >= 0);
+  const media = l => l.length ? sumar(l) / l.length : null;
+  const sd = l => { if (l.length < 2) return null; const m = media(l); return Math.sqrt(sumar(l.map(v => (v - m) * (v - m))) / (l.length - 1)); };
+  const recs = con.flatMap(p => p.recs);
+  const inter = [];
+  con.forEach(p => { for (let i = 1; i < p.recs.length; i++) inter.push(dn(p.recs[i].f) - dn(p.recs[i - 1].f)); });
+  const cerr = ps.filter(p => p.estado === 'Recibido' && p.cantBase);
+  const ingTot = (x.movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0);
+  const vinc = new Set((x.recepciones || []).map(r => r.hoja + ':' + r.fila));
+  return {
+    pedidos: ps.length, conRecepcion: con.length, abiertos: ps.filter(p => p.abierto).length,
+    lt1: { n: lt1.length, media: media(lt1), sd: sd(lt1), mediana: percInterp(lt1, 0.5), p90: percInterp(lt1, 0.9), max: lt1.length ? Math.max.apply(null, lt1) : null },
+    ltT: { n: ltT.length, media: media(ltT), max: ltT.length ? Math.max.apply(null, ltT) : null },
+    entregasPorPedido: con.length ? recs.length / con.length : null,
+    tamEntrega: recs.length ? sumar(recs, 'cant') / recs.length : null,
+    intervalo: media(inter),
+    cumplimiento: cerr.length ? 100 * sumar(cerr.map(p => Math.min(p.recibido / p.cantBase, 1.5))) / cerr.length : null,
+    cantMedia: ps.filter(p => p.cantBase).length ? sumar(ps.filter(p => p.cantBase), 'cantBase') / ps.filter(p => p.cantBase).length : null,
+    vinculados: ingTot.length ? 100 * ingTot.filter(m => vinc.has(m.hoja + ':' + m.fila)).length / ingTot.length : null
+  };
+}
 
 function sigmaConsumo(id, ins, hoy) {
   const cfg = INSUMOS[id].medio;
@@ -590,25 +636,25 @@ function litrosSonda(cm) {
 
 const OPS = {
   tarimas: [
-    { id: 'ingresoTarimas', emoji: '📥', nombre: 'Ingreso de proveedor', campos: ['fecha', 'cantidad', 'proveedor', 'remito', 'obs'], ayuda: 'Se agrega a MovimientosTarimas; suma al stock del día.' },
+    { id: 'ingresoTarimas', emoji: '📥', nombre: 'Ingreso de proveedor', campos: ['fecha', 'cantidad', 'proveedor', 'remito', 'pedido', 'obs'], ayuda: 'Se agrega a MovimientosTarimas; suma al stock del día.' },
     { id: 'envioTarimas', emoji: '🚚', nombre: 'Envío a otra planta', campos: ['fecha', 'cantidad', 'remito', 'obs'], ayuda: 'Se registra con proveedor «Envío» y descuenta del stock.' },
     { id: 'descarteTarimas', emoji: '🗑️', nombre: 'Descarte', campos: ['fecha', 'cantidad', 'proveedor', 'obs'], ayuda: 'Tarimas rotas o no aptas; descuenta del stock.', provOpcional: true },
     { id: 'controlFisico', emoji: '🔍', nombre: 'Control físico 6:00', campos: ['fecha', 'cantidad'], ayuda: 'Conteo a las 6:00. El ajuste se calcula contra el stock del sistema a esa hora.', etiqueta: 'Tarimas contadas' },
     { id: 'inventario', emoji: '📋', nombre: 'Inventario físico', campos: ['fecha', 'cantidad'], ayuda: 'Se agrega a «InventarioVsSistema»; no ajusta el stock.', etiqueta: 'Tarimas contadas' }
   ],
   stretch: [
-    { id: 'ingresoStretch', emoji: '📥', nombre: 'Ingreso de proveedor', campos: ['fecha', 'kg', 'bobinas', 'proveedor', 'remito', 'obs'], ayuda: 'Si dejás vacías las bobinas se calculan como kg ÷ 15. Para devoluciones al proveedor cargá kg negativos.' },
+    { id: 'ingresoStretch', emoji: '📥', nombre: 'Ingreso de proveedor', campos: ['fecha', 'kg', 'bobinas', 'proveedor', 'remito', 'pedido', 'obs'], ayuda: 'Si dejás vacías las bobinas se calculan como kg ÷ 15. Para devoluciones al proveedor cargá kg negativos.' },
     { id: 'envioStretch', emoji: '🚚', nombre: 'Envío a otra planta', campos: ['fecha', 'kg', 'bobinas', 'remito', 'obs'], ayuda: 'Se registra con proveedor «Envío» y descuenta del stock.' },
     { id: 'consumoStretch', emoji: '🧮', nombre: 'Consumo del día', campos: ['fecha', 'kg', 'sobrescribir'], ayuda: 'Se escribe en StockDiarioStretch (columna Consumo Stretch [Kg]).' },
     { id: 'controlFisico', emoji: '🔍', nombre: 'Control físico 6:00', campos: ['fecha', 'cantidad'], ayuda: 'Conteo de bobinas a las 6:00.', etiqueta: 'Bobinas contadas' },
     { id: 'inventario', emoji: '📋', nombre: 'Inventario físico', campos: ['fecha', 'cantidad'], ayuda: 'Se agrega a «StretchInventarioVsSistema»; no ajusta el stock.', etiqueta: 'Bobinas contadas' }
   ],
   gasoil: [
-    { id: 'cargaGasoil', emoji: '🛢️', nombre: 'Carga de cisterna', campos: ['fecha', 'hora', 'valor', 'obs'], ayuda: 'Litros descargados por el proveedor en la cisterna (Cargas_y_Ajustes).', etiqueta: 'Litros cargados' },
+    { id: 'cargaGasoil', emoji: '🛢️', nombre: 'Carga de cisterna', campos: ['fecha', 'hora', 'valor', 'pedido', 'obs'], ayuda: 'Litros descargados por el proveedor en la cisterna (Cargas_y_Ajustes).', etiqueta: 'Litros cargados' },
     { id: 'sondaGasoil', emoji: '📏', nombre: 'Medición de sonda', campos: ['fecha', 'hora', 'valor', 'obs'], ayuda: 'Altura en cm (0 a 219). Reemplaza el stock teórico de ese día.', etiqueta: 'Altura de sonda [cm]' }
   ],
   cal: [
-    { id: 'ingresoCal', emoji: '📥', nombre: 'Ingreso de proveedor', campos: ['fecha', 'cantidad', 'provTexto', 'remito', 'obs'], ayuda: 'Se agrega a MovimientosCal.', etiqueta: 'Bolsas' },
+    { id: 'ingresoCal', emoji: '📥', nombre: 'Ingreso de proveedor', campos: ['fecha', 'cantidad', 'provTexto', 'remito', 'pedido', 'obs'], ayuda: 'Se agrega a MovimientosCal.', etiqueta: 'Bolsas' },
     { id: 'controlFisico', emoji: '🔍', nombre: 'Control físico 6:00', campos: ['fecha', 'cantidad'], ayuda: 'Conteo de bolsas a las 6:00.', etiqueta: 'Bolsas contadas' }
   ]
 };

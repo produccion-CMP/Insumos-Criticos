@@ -180,3 +180,13 @@ En Administración › Reposición, por insumo: consumo medio, σ diaria, lead t
   - Se muestran en cada insumo, en las alertas de Inicio y en Reposición.
   - Mails: las alertas PP y SS indican el pedido en curso y no se repiten mientras haya un pedido pendiente; la alerta previa al fin de semana omite los insumos con pedido pendiente.
 - Archivo nuevo de Apps Script: `Inventario.gs`. Actualizados: Code.gs, Mails.gs, Modelo.gs.
+
+## v16 · Recepciones por pedido y lead time
+
+- **Gráficos de stock** (pantalla e informe): línea vertical naranja con el Nº en el día en que se cargó cada pedido y triángulo verde en cada recepción asignada.
+- **Recepciones parciales**: al registrar un ingreso (tarimas, stretch, cal, gasoil) se elige el pedido. Por defecto, el abierto más antiguo de ese insumo; se puede cambiar o dejar «sin pedido». Desde Pedidos: «📥 Recepción» abre el ingreso con el pedido elegido y «🔗 Vincular» asigna ingresos ya cargados (desde una semana antes del pedido).
+  - Hoja nueva **RecepcionesPedidos** (pedido, fecha, cantidad, movimiento de origen). PedidosFinnegans suma: Período (mes del pedido), Entrega esperada y Cantidad base.
+  - Estado automático: Pendiente → Parcial → Recibido cuando se completa la cantidad. «Cerrar» termina un pedido con saldo; «Reabrir» lo vuelve a abrir. Desvincular una recepción no borra el ingreso del stock.
+  - Un ingreso de enero puede asignarse a un pedido de diciembre y al revés.
+- **Posición de inventario** = stock + saldo de pedidos abiertos. «Pedir» (Reposición, alerta PP por mail, alertas de Inicio) compara la posición con el punto de pedido: si el saldo cubre, no pide de nuevo. La alerta de stock de seguridad sigue usando el stock físico. La alerta previa al fin de semana con pedido abierto sugiere coordinar una entrega.
+- **Desempeño de abastecimiento** (Administración › Pedidos): lead time a la 1ª entrega (media, σ, P90, máximo), lead time completo, entregas por pedido, tamaño medio de entrega, días entre entregas y % de ingresos vinculados. En Reposición, «Usar observado» carga el lead time medido (normal = media, máximo = P90).
