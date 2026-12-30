@@ -984,3 +984,24 @@ label.chk input { width: auto; margin-top: 2px; }
 .cc-agenda { padding: 12px 16px; font-size: .9rem; margin-bottom: 14px; }
 .cc-card { max-width: 760px; }
 .cc-ok { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ok) 14%, transparent); font-weight: 700; }
+
+.base-sel { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--panel-2); font-size: .85rem; }
+.base-sel label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.base-sel input { width: auto; }
+
+.corr-ins { margin-top: 10px; }
+.corr-ins h4 { margin: 0 0 6px; display: flex; gap: 8px; align-items: center; }
+.var-g { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.var-g b { width: 100%; }
+.var-g input { width: auto; margin-right: 4px; }
+
+.chips-prov { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chips-prov button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font: inherit; font-size: .8rem; font-weight: 700; color: var(--muted); cursor: pointer; }
+.chips-prov button.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+.vinc-pie { position: sticky; bottom: -20px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; padding: 12px 0 4px; background: var(--panel); border-top: 1px solid var(--line); font-size: .82rem; }
+#detCuerpo select { min-width: 220px; }
+
+.cola-badge { position: fixed; left: 16px; bottom: 18px; z-index: 60; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--warn); background: var(--panel); color: var(--text); font: inherit; font-size: .82rem; font-weight: 700; box-shadow: var(--shadow-hi); cursor: pointer; }
+.cola-badge[hidden] { display: none; }
+@media screen and (max-width: 720px) { .cola-badge { bottom: calc(76px + env(safe-area-inset-bottom)); left: 12px; } }
+@media print { .cola-badge { display: none !important; } }

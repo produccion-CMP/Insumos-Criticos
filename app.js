@@ -34,7 +34,7 @@ const BNAV = [
 ];
 const CAT_UI = (() => {
   const comK = [['lDia', 'Consumo diario'], ['lDiaOp', 'Por día operativo'], ['cons', 'Consumo total'], ['ing', 'Ingresos'], ['stockProm', 'Stock promedio y cobertura'], ['diasSS', 'Días bajo SS'], ['sem', 'Consumo / ingresos por semana (informe)']];
-  const comC = ['📦 Evolución del stock', '📊 Consumo diario por mes', '🧾 Últimos movimientos', '🧾 Pedidos en Finnegans', '📋 Comparativa de períodos'];
+  const comC = ['📦 Evolución del stock', '📊 Consumo diario por mes', '🧾 Últimos movimientos', '🧾 Pedidos en Finnegans', '🏭 Pronóstico con el plan de producción', '📋 Comparativa de períodos'];
   const c = l => l.map(t => ['c:' + slugVk(t), t]);
   const k = l => l.map(x => ['k:' + x[0], x[1]]);
   return {
@@ -61,6 +61,7 @@ const ADMIN_SEC = [
   { id: 'pantalla', e: '🧩', n: 'Indicadores', admin: true },
   { id: 'roles', e: '🔑', n: 'Roles', admin: true },
   { id: 'pedidos', e: '🧾', n: 'Pedidos', admin: false, ped: true },
+  { id: 'datos', e: '🧹', n: 'Datos', admin: true },
   { id: 'usuarios', e: '👥', n: 'Usuarios', admin: true },
   { id: 'conexion', e: '🔌', n: 'Conexión', admin: true },
   { id: 'cuenta', e: '👤', n: 'Mi cuenta', admin: false }
@@ -429,6 +430,7 @@ function alertas() {
 }
 
 const AYUDA = {
+  planProd: ['Pronóstico con el plan de producción', 'Proyecta el stock de los próximos 45 días con los pallets que Comercial planificó por mes (hoja Necesidades del Cronograma de Producción). Se ajusta por el cumplimiento histórico del plan (consumo real de tarimas ÷ pallets planificados) y por el consumo por pallet de cada insumo en los últimos 90 días. La línea punteada marca días sin plan, que usan el consumo histórico. No suma los pedidos abiertos.'],
   pedidosIns: ['Pedidos en Finnegans', 'Pedidos de este insumo registrados con el día en que se cargaron en Finnegans y su número. Se marcan como recibidos desde Administración › Pedidos.'],
   invUlt: ['Último control físico', 'Fecha y hora del último conteo físico y su diferencia con el sistema estimado a esa hora.'],
   invSesgo: ['Sesgo', 'Promedio de la diferencia (físico − sistema) ÷ sistema de los últimos 10 controles. Negativo sostenido: el sistema sobreestima el stock (consumos o descartes sin cargar). Positivo: lo subestima.'],
@@ -791,7 +793,23 @@ function extrasInsumo(id, p) {
     const pend = peds.filter(pd => pd.estado === 'Pendiente');
     cAj = cardHtml('🧾 Pedidos en Finnegans', `${pend.length} pendiente${pend.length === 1 ? '' : 's'} de recibir`, `<div class="tw"><table><thead><tr><th>Nº</th><th>Carga Finnegans</th><th class="n">Cantidad</th><th>Estado</th></tr></thead><tbody>${peds.slice(0, 6).map(pd => `<tr><td><b>${esc(pd.numero)}</b></td><td>${fFecha(pd.f)}</td><td class="n">${pd.cant ? fmt(pd.cant) + ' ' + esc(pd.unidad) : '—'}</td><td><span class="tag ${pd.estado === 'Pendiente' ? 't-warn' : 't-ok'}">${pd.estado}</span></td></tr>`).join('')}</tbody></table></div>`, '', 'pedidosIns');
   }
-  $('esp2').innerHTML = `<div class="grid ${cAj ? 'g2' : ''}">${cMov}${cAj}</div>` + cardHtml('📋 Comparativa de períodos', 'Histórico, últimos 365 días, año en curso contra el anterior y trimestres', tablaComparativa(id), '', 'comparativa');
+  let cPlan = '';
+  const PL = ST.modelo.plan;
+  if (id !== 'gasoil' && PL.ok && x.stock !== null) {
+    const pr = pronosticoPlan(PL, id, x, ST.modelo.hoy, 45);
+    const h30 = pr.serie.slice(0, 30), cons30 = sumar(h30, 'cons'), hist30 = (x.medioHist || 0) * 30;
+    cPlan = cardHtml('🏭 Pronóstico con el plan de producción', `Próximos 45 días · ${pr.cubiertos} con plan · ${x.baseConsumo === 'plan' ? 'base vigente: plan' : 'base vigente: histórico'}`, `<div class="aj-res"><div><span>Consumo 30 días (plan)</span><b>${fmt(cons30)} ${I.u}</b><small class="muted">histórico ${fmt(hist30)} · ${hist30 ? (cons30 > hist30 ? '+' : '') + fmt(100 * (cons30 - hist30) / hist30, 0) + ' %' : '—'}</small></div><div><span>Llega al PP</span><b>${pr.fechaPP ? fFecha(pr.fechaPP).slice(0, 5) : '> 45 días'}</b><small class="muted">${pr.fechaPP ? 'en ' + (dn(pr.fechaPP) - dn(ST.modelo.hoy)) + ' días' : ''}</small></div><div><span>Llega al SS</span><b>${pr.fechaSS ? fFecha(pr.fechaSS).slice(0, 5) : '> 45 días'}</b><small class="muted">${pr.fechaSS ? 'en ' + (dn(pr.fechaSS) - dn(ST.modelo.hoy)) + ' días' : ''}</small></div><div><span>En pedidos abiertos</span><b>${fmt(enPedido(x))} ${I.u}</b><small class="muted">no incluidos en la proyección</small></div></div><div class="chart" style="height:180px"><canvas id="chPlan"></canvas></div><p class="nota">Pallets planificados por mes (hoja Necesidades del Cronograma) × cumplimiento histórico ${fmt(PL.factor * 100, 0)} % × consumo por pallet de los últimos 90 días, repartido según el día de la semana. Los días sin plan usan el consumo histórico.</p>`, '', 'planProd');
+    ST.planSerie = pr.serie;
+  }
+  $('esp2').innerHTML = `<div class="grid ${cAj || cPlan ? 'g2' : ''}">${cMov}${cAj}${cPlan}</div>`;
+  if (cPlan) {
+    const sr = ST.planSerie;
+    grafico('chPlan', { type: 'line', data: { labels: sr.map(r => fFecha(r.f).slice(0, 5)), datasets: [
+      { label: 'Stock proyectado', data: sr.map(r => Math.max(r.stock, 0)), borderColor: colorIns(id), backgroundColor: alfa(colorIns(id), 0.12), fill: true, pointRadius: 0, tension: 0.25, segment: { borderDash: c => (sr[c.p1DataIndex] && !sr[c.p1DataIndex].plan ? [4, 4] : undefined) } },
+      { label: 'Punto de pedido', data: sr.map(() => x.pp), borderColor: cv('--warn'), borderDash: [6, 4], pointRadius: 0, borderWidth: 1.4 },
+      { label: 'Stock de seguridad', data: sr.map(() => x.ss), borderColor: cv('--bad'), borderDash: [3, 3], pointRadius: 0, borderWidth: 1.4 }
+    ] }, options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } }, scales: { x: { ticks: { maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false } } } } });
+  } + cardHtml('📋 Comparativa de períodos', 'Histórico, últimos 365 días, año en curso contra el anterior y trimestres', tablaComparativa(id), '', 'comparativa');
   app().querySelectorAll('[data-vertodos]').forEach(b => { b.onclick = () => { const v = ST.verTodos[b.dataset.vertodos]; if (v) verTodos(v[0], v[1]); }; });
 }
 
@@ -979,7 +997,7 @@ function campoHtml(c, op, ins) {
     case 'pedido': {
       const ps = ST.modelo ? pedidosPendientes(ST.modelo[ins]).slice().sort((a, b) => (a.f < b.f ? -1 : 1)) : [];
       const sel = ST.regPedido && ps.some(p => p.id === ST.regPedido) ? ST.regPedido : (ps[0] ? ps[0].id : '');
-      return `<label class="f">📦 Pedido Finnegans<select name="pedido"><option value="">(sin pedido)</option>${ps.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.periodo ? ' · ' + fMes(p.periodo) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) + ' ' + INSUMOS[ins].u : ''}</option>`).join('')}</select></label>`;
+      return `<label class="f">📦 Pedido Finnegans<select name="pedido"><option value="">(sin pedido)</option>${ps.map(p => `<option value="${esc(p.id)}" data-prov="${esc(claveProvCli(p.prov))}" ${p.id === sel ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.periodo ? ' · ' + fMes(p.periodo) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) + ' ' + INSUMOS[ins].u : ''}</option>`).join('')}</select></label>`;
     }
     case 'obs': return '<label class="f w2">💬 Observaciones<input type="text" name="obs" maxlength="200"></label>';
     case 'sobrescribir': return '<label class="chk full"><span class="switch"><input type="checkbox" name="sobrescribir"><span></span></span>Sobrescribir si ya hay un consumo cargado</label>';
@@ -1013,6 +1031,23 @@ function vistaRegistrar() {
   $('tIns').querySelectorAll('[data-ins]').forEach(b => { b.onclick = () => { ST.regIns = b.dataset.ins; ST.regOp = null; vistaRegistrar(); }; });
   $('tOps').querySelectorAll('[data-op]').forEach(b => { b.onclick = () => { ST.regOp = b.dataset.op; vistaRegistrar(); }; });
   const f = $('formReg');
+  const selP = f.querySelector('select[name="pedido"]'), inP = f.querySelector('[name="proveedor"]');
+  if (selP && inP) {
+    const fijo = ST.regPedido;
+    const filtrar = () => {
+      const k = claveProvCli(inP.value);
+      const ops = Array.from(selP.options).slice(1);
+      let primero = null;
+      ops.forEach(o => { const ok = !k || !o.dataset.prov || o.dataset.prov === k; o.hidden = !ok; o.disabled = !ok; if (ok && !primero) primero = o; });
+      if (fijo && ops.some(o => o.value === fijo && !o.disabled)) selP.value = fijo;
+      else if (!selP.selectedOptions[0] || selP.selectedOptions[0].disabled || !selP.value) selP.value = primero ? primero.value : '';
+      const n = ops.filter(o => !o.disabled).length;
+      selP.title = k ? n + ' pedido' + (n === 1 ? '' : 's') + ' abierto' + (n === 1 ? '' : 's') + ' de ese proveedor' : '';
+    };
+    inP.addEventListener('change', filtrar);
+    inP.addEventListener('input', filtrar);
+    filtrar();
+  }
   f.oninput = () => vistaPrevia(ins, op);
   f.onreset = () => setTimeout(() => vistaPrevia(ins, op), 0);
   f.onsubmit = e => enviar(e, ins, op);
@@ -1146,7 +1181,9 @@ function vistaReposicion() {
   ST.repUni = ST.repUni || {};
   const uopc = [{ id: 'dias', n: 'días de consumo', f: null }].concat(unidadesPedido(id));
   const uSel = uopc.find(o => o.id === ST.repUni[id]) || uopc[0];
-  const medio = x.medio;
+  ST.repBase = ST.repBase || {};
+  const baseSel = ST.repBase[id] || x.baseConsumo || 'historico';
+  const medio = baseSel === 'plan' && x.medioPlan ? x.medioPlan : x.medioHist;
   const aU = v => v === null || v === undefined ? null : (uSel.f === null ? (medio ? v / medio : null) : v / uSel.f);
   const deU = v => v === null || v === undefined || v === '' ? null : (uSel.f === null ? (medio ? v * medio : null) : v * uSel.f);
   const uTxt = uSel.f === null ? 'días' : uSel.n;
@@ -1162,7 +1199,11 @@ function vistaReposicion() {
     <div class="rep-grid" style="--c:var(--c-${id});--c2:var(--c-${id}-2)">
       <div class="rep-col">
         <section class="card rep-paso"><h3><span class="n">1</span> Situación actual</h3>
-          <div class="calc c4"><div><span>Stock</span><b>${fmt(aU(x.stock), dU)}</b><small>${uTxt}</small></div><div><span>Consumo medio</span><b>${fmt(medio, I.dec)}</b><small>${I.u}/día</small></div><div><span>σ diaria</span><b>${fmt(x.sigma, I.dec)}</b><small>${I.u}/día</small></div><div><span>Cobertura</span><b>${fmt(x.cobertura, 1)}</b><small>días</small></div></div>
+          <div class="calc c4"><div><span>Stock</span><b>${fmt(aU(x.stock), dU)}</b><small>${uTxt}</small></div><div><span>Consumo medio</span><b>${fmt(medio, I.dec)}</b><small>${I.u}/día · ${baseSel === 'plan' && x.medioPlan ? 'plan' : 'histórico'}</small></div><div><span>σ diaria</span><b>${fmt(x.sigma, I.dec)}</b><small>${I.u}/día</small></div><div><span>Cobertura</span><b>${fmt(x.cobertura, 1)}</b><small>días</small></div></div>
+          ${id !== 'gasoil' ? `<div class="base-sel"><b>Base de consumo para calcular SS, PP y pedido:</b>
+            <label><input type="radio" name="baseC" value="historico" ${baseSel !== 'plan' ? 'checked' : ''}> Histórico · ${fmt(x.medioHist, I.dec)} ${I.u}/día</label>
+            <label><input type="radio" name="baseC" value="plan" ${baseSel === 'plan' ? 'checked' : ''} ${x.medioPlan ? '' : 'disabled'}> Plan de producción · ${x.medioPlan ? fmt(x.medioPlan, I.dec) + ' ' + I.u + '/día (próx. 30 días)' : 'sin plan cargado para los próximos días'}</label>
+            ${ST.modelo.plan.ok ? `<small class="muted">Plan: ${ST.modelo.plan.mesesFuturos.map(m => fMes(m) + ' ' + fmt(ST.modelo.plan.meses[m]) + ' pallets').join(' · ') || 'sin meses futuros'} · cumplimiento histórico ${fmt(ST.modelo.plan.factor * 100, 0)} %${ST.modelo.plan.factores.length ? ' (' + ST.modelo.plan.factores.length + ' mes' + (ST.modelo.plan.factores.length === 1 ? '' : 'es') + ')' : ' (sin meses cerrados: se usa 100 %)'}${id !== 'tarimas' && ST.modelo.plan.ratio[id] ? ' · ' + fmt(ST.modelo.plan.ratio[id] * (id === 'stretch' ? 1000 : 1), id === 'stretch' ? 0 : 3) + (id === 'stretch' ? ' g' : ' ' + I.u) + ' por pallet' : ''}</small>` : ''}</div>` : ''}
           ${enPedido(x) ? `<div class="calc c2" style="margin-top:8px"><div><span>En pedidos abiertos</span><b>${fmt(aU(enPedido(x)), dU)}</b><small>${uTxt} · saldo por recibir</small></div><div><span>Posición de inventario</span><b>${fmt(aU(posicionInv(x)), dU)}</b><small>${uTxt} · stock + en pedidos</small></div></div>` : ''}
           <p class="nota">Consumo medio y σ de los últimos ${I.medio.dias} días (${I.medio.metodo === 'mediana' ? 'días con consumo' : 'todos los días'}).${enPedido(x) ? ' «Pedir» compara la posición de inventario con el punto de pedido, para no volver a pedir lo que ya está pedido.' : ''}</p></section>
         <section class="card rep-paso"><h3><span class="n">2</span> Abastecimiento</h3>
@@ -1189,8 +1230,8 @@ function vistaReposicion() {
         <section class="card rep-paso"><h3><span class="n">5</span> Valores vigentes</h3>
           <p class="nota" style="margin-top:0">Son los que usan el semáforo, los informes y las alertas por mail.</p>
           <div class="est-grid">
-            <label class="f">Stock de seguridad (${uTxt})${num('ss', val(x.ss), 'any')}</label>
-            <label class="f">Punto de pedido (${uTxt})${num('pp', val(x.pp), 'any')}</label>
+            <label class="f">Stock de seguridad (${uTxt})${num('ss', val(medio ? x.diasSS * medio : x.ss), 'any')}</label>
+            <label class="f">Punto de pedido (${uTxt})${num('pp', val(medio ? x.diasPP * medio : x.pp), 'any')}</label>
           </div>
           <div class="acciones" style="margin:12px 0 0"><button class="btn" id="repAplicar" type="button">Usar valores teóricos</button><button class="btn pri" id="repGuardar" type="button">💾 Guardar cambios</button></div></section>
       </div>
@@ -1198,6 +1239,7 @@ function vistaReposicion() {
   $('segRep').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.repIns = b.dataset.k; vistaReposicion(); }; });
   requestAnimationFrame(() => moverPill($('segRep')));
   $('repUni').onchange = ev => { ST.repUni[id] = ev.target.value; vistaReposicion(); };
+  $('adm').querySelectorAll('input[name="baseC"]').forEach(r => { r.onchange = () => { ST.repBase[id] = r.value; vistaReposicion(); }; });
   const R = k => { const el = $('adm').querySelector(`[data-r="${k}"]`); const v = el.value; return v === '' ? null : +v; };
   const tipo = () => $('adm').querySelector('input[name="tipoP"]:checked').value;
   const unidad = () => $('adm').querySelector('[data-r="unidad"]').value;
@@ -1255,7 +1297,7 @@ function vistaReposicion() {
     const estOk = est[0] !== null && est[1] !== null;
     if (!estOk && (est[0] !== null || est[1] !== null)) { toast('Completá lead time normal y máximo, o dejá los dos vacíos', 'warn'); return; }
     if (estOk && est[1] < est[0]) { toast('El lead time máximo debe ser mayor o igual al normal', 'warn'); return; }
-    const body = { accion: 'parametros', insumo: id, diasSS: sinCambio('ss') ? x.diasSS : Math.round(100 * ssB / medio) / 100, diasPP: sinCambio('pp') ? x.diasPP : Math.round(100 * ppB / medio) / 100, stockMax: sinCambio('max') ? (x.stockMax || '') : (deU(R('max')) === null ? '' : Math.round(deU(R('max')) * 100) / 100), unidadPedido: unidad(), multiplo: R('mult') === null ? '' : R('mult'), tipoPedido: tipo(), cantFija: sinCambio('fija') ? (x.politica.fija || '') : (deU(R('fija')) === null ? '' : Math.round(deU(R('fija')) * 100) / 100) };
+    const body = { accion: 'parametros', insumo: id, diasSS: sinCambio('ss') ? x.diasSS : Math.round(100 * ssB / medio) / 100, diasPP: sinCambio('pp') ? x.diasPP : Math.round(100 * ppB / medio) / 100, stockMax: sinCambio('max') ? (x.stockMax || '') : (deU(R('max')) === null ? '' : Math.round(deU(R('max')) * 100) / 100), unidadPedido: unidad(), multiplo: R('mult') === null ? '' : R('mult'), tipoPedido: tipo(), cantFija: sinCambio('fija') ? (x.politica.fija || '') : (deU(R('fija')) === null ? '' : Math.round(deU(R('fija')) * 100) / 100), baseConsumo: id === 'gasoil' ? 'historico' : baseSel };
     if (estOk) Object.assign(body, { ltNormal: est[0], ltMax: est[1], nivelServicio: est[2], ciclo: est[3] });
     b.disabled = true;
     guardando(true, 'Guardando parámetros…');
@@ -1564,6 +1606,51 @@ function vistaControlCarga() {
   };
 }
 
+function sugerirVinculos(libres, pedidos) {
+  const saldo = {};
+  pedidos.forEach(p => { saldo[p.id] = p.saldo === null ? Infinity : p.saldo; });
+  const out = {};
+  libres.slice().sort((u1, u2) => (u1.f < u2.f ? -1 : 1)).forEach(m => {
+    const k = claveProvCli(m.prov);
+    const c = pedidos.filter(p => p.ins === m.ins && p.f <= isoDn(dn(m.f) + 3) && saldo[p.id] >= m.cant * 0.5 && (!k || !p.prov || claveProvCli(p.prov) === k)).sort((p1, p2) => (p1.f < p2.f ? -1 : 1))[0];
+    if (c) { out[m.hoja + ':' + m.fila] = c.id; saldo[c.id] -= m.cant; }
+  });
+  return out;
+}
+
+function abrirVinculos(todos, M, post, pedidoId) {
+  const abiertos = todos.filter(p => p.abierto);
+  const fijo = pedidoId ? todos.find(p => p.id === pedidoId) : null;
+  const usados = new Set(ORDEN.flatMap(i => (M[i].recepciones || []).map(r => r.hoja + ':' + r.fila)));
+  const insL = fijo ? [fijo.ins] : ORDEN.filter(i => abiertos.some(p => p.ins === i));
+  const desde = isoDn(dn((fijo ? fijo.f : abiertos.reduce((mn, p) => (p.f < mn ? p.f : mn), M.hoy))) - 7);
+  const libres = insL.flatMap(i => (M[i].movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0 && m.f >= desde && !usados.has(m.hoja + ':' + m.fila)).map(m => Object.assign({ ins: i }, m)));
+  const sug = fijo ? Object.fromEntries(libres.map(m => [m.hoja + ':' + m.fila, ''])) : sugerirVinculos(libres, abiertos);
+  ST.vincSel = ST.vincSel || {};
+  const sel = Object.assign({}, sug, fijo ? {} : ST.vincSel);
+  const provs = Array.from(new Set(libres.map(m => m.prov).filter(Boolean))).sort();
+  const pinta = () => {
+    const fp = ST.vincProv || '';
+    const vis = libres.filter(m => !fp || m.prov === fp).sort((u1, u2) => (u1.f < u2.f ? -1 : 1));
+    const opts = m => abiertos.filter(p => p.ins === m.ins);
+    const elegidos = Object.entries(sel).filter(([, v]) => v).length;
+    $('detCuerpo').innerHTML = `${provs.length > 1 ? `<div class="chips-prov"><button type="button" data-fp="" class="${fp ? '' : 'on'}">Todos</button>${provs.map(p => `<button type="button" data-fp="${esc(p)}" class="${fp === p ? 'on' : ''}">${esc(p)}</button>`).join('')}</div>` : ''}
+      ${vis.length ? `<div class="tw"><table><thead><tr>${fijo ? '<th></th>' : ''}<th>Fecha</th><th>Insumo</th><th class="n">Cantidad</th><th>Proveedor · remito</th>${fijo ? '' : '<th>Pedido</th>'}</tr></thead><tbody>${vis.map(m => { const k = m.hoja + ':' + m.fila; return `<tr>${fijo ? `<td><input type="checkbox" data-vk="${k}" ${sel[k] ? 'checked' : ''}></td>` : ''}<td>${fFecha(m.f)}</td><td>${INSUMOS[m.ins].nombre}</td><td class="n">${fmt(m.cant)} ${INSUMOS[m.ins].u}</td><td>${esc([m.prov, m.remito].filter(Boolean).join(' · ') || '—')}</td>${fijo ? '' : `<td><select data-vs="${k}"><option value="">(sin vincular)</option>${opts(m).map(p => `<option value="${esc(p.id)}" ${sel[k] === p.id ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.prov ? ' · ' + esc(p.prov) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) : ''}</option>`).join('')}</select></td>`}</tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No hay ingresos sin asignar en este período</div>'}
+      <div class="vinc-pie"><span class="muted">${fijo ? `Pedido Nº ${esc(fijo.numero)} · marcá los ingresos que le corresponden.` : 'Sugerencia: pedido abierto más antiguo del mismo proveedor, descontando su saldo. Cambiá lo que haga falta: nada se guarda hasta que tocás el botón.'}</span>
+      <button class="btn pri" id="vincGuardar" type="button" ${elegidos ? '' : 'disabled'}>💾 Guardar ${elegidos} vínculo${elegidos === 1 ? '' : 's'}</button></div>`;
+    $('detCuerpo').querySelectorAll('[data-fp]').forEach(b => { b.onclick = () => { ST.vincProv = b.dataset.fp; pinta(); }; });
+    $('detCuerpo').querySelectorAll('[data-vs]').forEach(s => { s.onchange = () => { sel[s.dataset.vs] = s.value; ST.vincSel[s.dataset.vs] = s.value; pinta(); }; });
+    $('detCuerpo').querySelectorAll('[data-vk]').forEach(c => { c.onchange = () => { sel[c.dataset.vk] = c.checked ? fijo.id : ''; pinta(); }; });
+    $('vincGuardar').onclick = () => {
+      const items = Object.entries(sel).filter(([, v]) => v).map(([k, v]) => { const [hoja, fila] = k.split(':'); return { pedidoId: v, hoja, fila: +fila }; });
+      ST.vincSel = {};
+      post({ accion: 'vincularLote', items }, `Vinculando ${items.length} ingreso${items.length === 1 ? '' : 's'}…`);
+    };
+  };
+  verTodos(fijo ? `🔗 Vincular ingresos al pedido Nº ${fijo.numero}` : '🔗 Vincular varios ingresos a pedidos', '');
+  pinta();
+}
+
 function vistaPedidos() {
   const M = ST.modelo;
   const todos = ORDEN.flatMap(id => (M[id].pedidos || []).map(p => Object.assign({ ins: id }, p))).sort((a, b) => (a.f < b.f ? 1 : a.f > b.f ? -1 : (a.registrado < b.registrado ? 1 : -1)));
@@ -1597,6 +1684,7 @@ function vistaPedidos() {
       <p class="nota">LT 1ª entrega: días entre la carga en Finnegans y la primera recepción. LT completo: hasta la última recepción de un pedido terminado. Estos valores se pueden usar en Reposición como lead time.</p></div>
   </div>
   <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>📦 Pedidos</h3><span class="sub">${todos.filter(p => p.abierto).length} abiertos · las recepciones se asignan al pedido abierto más antiguo, salvo que elijas otro</span></div>
+    <button class="btn" id="pedVincVarios" type="button" title="Asignar varios ingresos a pedidos y guardar todo junto">🔗 Vincular varios</button>
     <div class="seg" id="segPed">${[['abiertos', 'Abiertos'], ['Recibido', 'Recibidos'], ['Anulado', 'Anulados'], ['todos', 'Todos']].map(([k, n]) => `<button data-f="${k}" class="${k === fl ? 'on' : ''}">${n}</button>`).join('')}</div></div>
     <div class="tw"><table><thead><tr><th>Nº</th><th>Insumo</th><th>Carga Finnegans</th><th>Mes</th><th>Recibido</th><th class="n">Entregas</th><th class="n">LT 1ª [d]</th><th>Estado</th><th></th></tr></thead><tbody>
     ${l.length ? l.slice(0, 80).map(p => `<tr><td><b>${esc(p.numero)}</b>${p.prov ? `<br><small class="muted">${esc(p.prov)}</small>` : ''}</td><td>${INSUMOS[p.ins].nombre}</td><td>${fFecha(p.f)}<br><small class="muted">hace ${fmt(dn(M.hoy) - dn(p.f))} días${p.entrega ? ' · esperado ' + fFecha(p.entrega).slice(0, 5) : ''}</small></td><td>${p.periodo ? fMes(p.periodo) : '—'}</td><td style="min-width:150px">${avance(p)}</td><td class="n">${p.recs.length ? `<button class="btn sm" data-det="${esc(p.id)}" type="button">${fmt(p.recs.length)}</button>` : '0'}</td><td class="n">${p.ltPrimera === null ? '—' : fmt(p.ltPrimera)}</td><td>${tag(p.estado)}${p.fEstado && !p.abierto ? `<br><small class="muted">${fFecha(p.fEstado)}</small>` : ''}${p.novedades.length ? `<br><small class="muted" title="${esc(p.novedades[0].texto)}">💬 ${esc(p.novedades[0].texto.slice(0, 40))}${p.novedades[0].texto.length > 40 ? '…' : ''}</small>` : ''}</td>
@@ -1652,16 +1740,70 @@ function vistaPedidos() {
   };
   $('adm').querySelectorAll('[data-nov]').forEach(b => { b.onclick = () => abrirNovedad(b.dataset.nov); });
   if (ST.novPend) { const pid = ST.novPend; ST.novPend = null; setTimeout(() => abrirNovedad(pid), 50); }
-  $('adm').querySelectorAll('[data-vinc]').forEach(b => {
-    b.onclick = () => {
-      const p = todos.find(z => z.id === b.dataset.vinc), x = M[p.ins];
-      const usados = new Set(ORDEN.flatMap(i => (M[i].recepciones || []).map(r => r.hoja + ':' + r.fila)));
-      const libres = (x.movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0 && m.f >= isoDn(dn(p.f) - 7) && !usados.has(m.hoja + ':' + m.fila)).sort((u1, u2) => (u1.f < u2.f ? -1 : 1));
-      verTodos(`🔗 Vincular ingresos al pedido Nº ${p.numero}`, libres.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th class="n">Cantidad [${INSUMOS[p.ins].u}]</th><th>Proveedor / remito</th><th></th></tr></thead><tbody>${libres.map(m => `<tr><td>${fFecha(m.f)}</td><td class="n">${fmt(m.cant)}</td><td>${esc([m.prov, m.remito].filter(Boolean).join(' · ') || '—')}</td><td class="n"><button class="btn sm pri" data-vh="${esc(m.hoja)}" data-vf="${m.fila}" type="button">Vincular</button></td></tr>`).join('')}</tbody></table></div><p class="nota">Ingresos de ${INSUMOS[p.ins].nombre.toLowerCase()} desde una semana antes del pedido que todavía no están asignados a ningún pedido.</p>` : '<div class="empty">No hay ingresos sin asignar desde la fecha del pedido</div>');
-      document.querySelectorAll('[data-vh]').forEach(z => { z.onclick = () => post({ accion: 'vincularRecepcion', pedidoId: p.id, hoja: z.dataset.vh, fila: +z.dataset.vf }, 'Vinculando…'); });
-    };
-  });
+  $('adm').querySelectorAll('[data-vinc]').forEach(b => { b.onclick = () => abrirVinculos(todos, M, post, b.dataset.vinc); });
+  $('pedVincVarios').onclick = () => abrirVinculos(todos, M, post, null);
 }
+
+async function vistaDatos() {
+  $('adm').innerHTML = '<div class="card"><div class="empty"><span class="spin"></span> Revisando las planillas…</div></div>';
+  let dg;
+  try { dg = (await apiPost({ accion: 'diagnostico' })).diag; } catch (err) { $('adm').innerHTML = `<div class="card"><div class="empty">${esc(err.message)}</div></div>`; return; }
+  const DS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  const bk = dg.backup, bc = bk.cfg;
+  const corr = id => { const c = dg.correccion[id]; if (!c) return ''; return `<div class="corr-ins"><h4>${INSUMOS[id].nombre} ${c.yaCorregida ? '<span class="tag t-ok">ya corregida</span>' : ''}</h4>
+    ${c.filas.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th class="n">Control</th><th class="n">Sist. 6:00 actual</th><th class="n">Sist. 6:00 correcto</th><th class="n">Ajuste actual</th><th class="n">Ajuste correcto</th><th class="n">Efecto en stock</th></tr></thead><tbody>${c.filas.map(f => `<tr><td>${fFecha(f.f)}</td><td class="n">${fmt(f.ctrl)}</td><td class="n">${fmt(f.actual)}</td><td class="n">${fmt(f.correcto)}</td><td class="n">${fmt(f.ajActual)}</td><td class="n">${fmt(f.ajCorrecto)}</td><td class="n">${f.impacto < 0 ? '−' : '+'}${fmt(Math.abs(f.impacto))}</td></tr>`).join('')}</tbody></table></div>
+    <p class="nota"><b>Efecto total en el stock actual: ${c.impactoTotal < 0 ? '−' : '+'}${fmt(Math.abs(c.impactoTotal))} ${INSUMOS[id].u}.</b>${c.coincidenConInventario.length ? ' Comparación con la hoja de inventarios anterior: ' + c.coincidenConInventario.map(r => `${fFecha(r.f)} el inventario anotó ${fmt(r.sistemaHoja)} de sistema (fórmula actual ${fmt(r.actual)}, corregida ${fmt(r.correcto)})`).join('; ') + '.' : ''}</p>` : '<p class="nota">Sin controles de 6:00 cargados.</p>'}</div>`; };
+  $('adm').innerHTML = `<div class="grid g2">
+    <div class="card"><div class="card-h"><div class="t"><h3>💾 Copia de seguridad</h3><span class="sub">Copia completa de la planilla de insumos en Drive. Última: ${bk.ultimo || 'nunca'}${bk.carpeta ? ` · <a href="${esc(bk.carpeta)}" target="_blank" rel="noopener">abrir carpeta</a>` : ''}</span></div></div>
+      <label class="switch-fila"><input type="checkbox" id="bkAct" ${bc.activo ? 'checked' : ''}> Copia automática semanal</label>
+      <div class="est-grid"><label class="f">Día<select id="bkDia">${DS.map((n, i) => `<option value="${i}" ${i === bc.dia ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="f">Hora<select id="bkHora">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === bc.hora ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>
+        <label class="f">Copias a conservar<input type="number" id="bkCons" min="2" max="52" value="${bc.conservar}"></label></div>
+      <p class="nota">La copia automática también archiva en la carpeta los registros del log de más de ${dg.log.dias} días (hoy ${fmt(dg.log.viejos)} de ${fmt(dg.log.total)}), para que la planilla siga liviana.</p>
+      <div class="acciones"><button class="btn" id="bkGuardar" type="button">💾 Guardar</button><button class="btn pri" id="bkAhora" type="button">📦 Hacer copia ahora</button></div></div>
+    <div class="card"><div class="card-h"><div class="t"><h3>📋 Controles físicos: fuente única</h3><span class="sub">Pasa los controles de 6:00 de las planillas de stock y los inventarios de las hojas anteriores a ControlesFisicos.</span></div></div>
+      <div class="aj-res"><div><span>Controles 6:00</span><b>${fmt(dg.controles6)}</b><small class="muted">${fmt(dg.porMigrar6)} por migrar</small></div><div><span>Inventarios anteriores</span><b>${fmt(dg.inventarios)}</b><small class="muted">${fmt(dg.porMigrarInv)} por migrar</small></div></div>
+      <p class="nota">No borra nada: la columna «ControlFisico 6:00» sigue generando el ajuste del stock. Los controles migrados quedan con el sistema calculado como stock inicial − consumo del T1. Se puede repetir: no duplica.</p>
+      <div class="acciones"><button class="btn pri" id="dMigrar" type="button" ${dg.porMigrar6 + dg.porMigrarInv ? '' : 'disabled'}>📥 Migrar ${fmt(dg.porMigrar6 + dg.porMigrarInv)} controles</button><button class="btn" id="dOrdenar" type="button">🗂️ Ordenar hojas de la app</button></div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>🧮 Corrección de la fórmula «Sist (6:00)»</h3><span class="sub">En tarimas y cal la fórmula es «stock fin − T1»: resta el consumo de todo el día y además el T1. Lo correcto, igual que en stretch, es «stock inicial − T1».</span></div></div>
+    ${corr('tarimas')}${corr('cal')}
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="dConf"> Entiendo que cambia los ajustes de esos controles y el stock desde esas fechas hasta hoy. La copia de seguridad se hace antes de aplicar.</label>
+    <div class="acciones"><button class="btn dan" id="dCorregir" type="button" ${dg.correccion.tarimas && dg.correccion.tarimas.yaCorregida && dg.correccion.cal && dg.correccion.cal.yaCorregida ? 'disabled' : ''}>Aplicar corrección</button></div></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><div class="card-h"><div class="t"><h3>🏷️ Proveedores escritos de distintas formas</h3><span class="sub">Elegí la forma correcta: se reemplaza en las hojas de movimientos.</span></div></div>
+      ${dg.variantes.length ? dg.variantes.map((g, k) => { const formas = Object.entries(g.formas).sort((p, q) => q[1] - p[1]); return `<div class="var-g" data-ins="${g.ins}" data-k="${k}"><b>${INSUMOS[g.ins].nombre}</b>${formas.map(([f, n], i) => `<label><input type="radio" name="var${k}" value="${esc(f)}" ${i === 0 ? 'checked' : ''}> «${esc(f)}» <small class="muted">${n} ${n === 1 ? 'vez' : 'veces'}</small></label>`).join('')}</div>`; }).join('') + '<div class="acciones"><button class="btn pri" id="dProv" type="button">Unificar nombres</button></div>' : '<div class="empty">✅ Sin variantes</div>'}</div>
+    <div class="card"><div class="card-h"><div class="t"><h3>🔎 Para revisar a mano</h3><span class="sub">Solo informa: la app no cambia estos registros.</span></div></div>
+      <h4 style="margin:6px 0">Posibles ingresos duplicados (misma fecha, cantidad, proveedor y remito)</h4>
+      ${dg.duplicados.length ? `<div class="tw"><table><thead><tr><th>Insumo</th><th>Fecha</th><th class="n">Cantidad</th><th>Proveedor</th><th>Remito</th><th>Filas</th></tr></thead><tbody>${dg.duplicados.map(d => `<tr><td>${INSUMOS[d.ins].nombre}</td><td>${fFecha(d.f)}</td><td class="n">${fmt(d.cant)}</td><td>${esc(d.prov)}</td><td>${esc(d.remito)}</td><td>${d.filas.join(' y ')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="nota">✅ Ninguno</p>'}
+      <h4 style="margin:12px 0 6px">Filas con fecha inválida en movimientos</h4>
+      ${dg.fechasInvalidas.length ? `<div class="tw"><table><thead><tr><th>Insumo</th><th>Fila</th><th>Valor</th></tr></thead><tbody>${dg.fechasInvalidas.map(d => `<tr><td>${INSUMOS[d.ins].nombre}</td><td>${d.fila}</td><td>${esc(d.valor)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="nota">✅ Ninguna</p>'}</div>
+  </div>`;
+  const post = async (body, txt) => { guardando(true, txt); try { toast(await apiPost(body), 'ok'); guardando(false); await cargar(true); ST.admSec = 'datos'; vistaAdmin(); } catch (err) { toast(err.message, 'bad'); } finally { guardando(false); } };
+  $('bkGuardar').onclick = () => post({ accion: 'guardarBackupCfg', cfg: { activo: $('bkAct').checked, dia: +$('bkDia').value, hora: +$('bkHora').value, conservar: +$('bkCons').value } }, 'Guardando…');
+  $('bkAhora').onclick = () => post({ accion: 'backupAhora', archivarLog: false }, 'Haciendo la copia (puede tardar un minuto)…');
+  $('dMigrar').onclick = () => post({ accion: 'migrarControles' }, 'Migrando controles…');
+  $('dOrdenar').onclick = () => post({ accion: 'ordenarHojas' }, 'Ordenando hojas…');
+  $('dCorregir').onclick = async () => {
+    if (!$('dConf').checked) { toast('Marcá la confirmación primero', 'warn'); return; }
+    const ids = ['tarimas', 'cal'].filter(i => dg.correccion[i] && !dg.correccion[i].yaCorregida);
+    if (!confirm('Se hará una copia de seguridad y luego se corregirá la fórmula en: ' + ids.join(' y ') + '. ¿Continuar?')) return;
+    guardando(true, 'Copia de seguridad previa…');
+    try { await apiPost({ accion: 'backupAhora', archivarLog: false }); } catch (err) { guardando(false); toast('No se pudo hacer la copia: ' + err.message, 'bad'); return; }
+    guardando(false);
+    post({ accion: 'corregirFormula6', insumos: ids, confirmo: true }, 'Corrigiendo fórmula…');
+  };
+  if ($('dProv')) $('dProv').onclick = () => {
+    const elegidos = {};
+    $('adm').querySelectorAll('.var-g').forEach(g => {
+      const sel = g.querySelector('input:checked');
+      g.querySelectorAll('input').forEach(i => { elegidos[g.dataset.ins + '|' + claveProvCli(i.value)] = sel.value; });
+    });
+    post({ accion: 'normalizarProveedores', elegidos }, 'Unificando nombres…');
+  };
+}
+
+function claveProvCli(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
 
 function vistaAvisar() {
   $('adm').innerHTML = `<div class="card"><div class="card-h"><div class="t"><h3>📣 Avisar al administrador</h3><span class="sub">Informá un problema, un faltante o cualquier novedad sobre un insumo. Solo lo ve el administrador.</span></div></div>
@@ -1832,7 +1974,7 @@ function vistaAdmin() {
     <div id="adm"></div></section>`;
   $('segAdm').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.admSec = b.dataset.sec; vistaAdmin(); }; });
   requestAnimationFrame(() => moverPill($('segAdm')));
-  const v = { registrar: vistaRegistrar, pedidos: vistaPedidos, mails: vistaMails, pantalla: vistaPantalla, roles: vistaRoles, avisar: vistaAvisar, avisos: vistaAvisos, reposicion: vistaReposicion, usuarios: vistaUsuarios, conexion: vistaConexion, cuenta: vistaCuenta }[ST.admSec];
+  const v = { registrar: vistaRegistrar, pedidos: vistaPedidos, datos: vistaDatos, mails: vistaMails, pantalla: vistaPantalla, roles: vistaRoles, avisar: vistaAvisar, avisos: vistaAvisos, reposicion: vistaReposicion, usuarios: vistaUsuarios, conexion: vistaConexion, cuenta: vistaCuenta }[ST.admSec];
   v();
 }
 
@@ -2264,8 +2406,32 @@ function aplicar(d, desdeCache) {
   render();
 }
 
+function pintarCola(enviados) {
+  const c = LS.get('ic_cola', []);
+  let el = $('colaBadge');
+  if (!el) { el = document.createElement('button'); el.id = 'colaBadge'; el.type = 'button'; el.className = 'cola-badge'; document.body.appendChild(el); el.onclick = verCola; }
+  const err = c.filter(x => x.error).length;
+  el.hidden = !c.length;
+  el.innerHTML = `⏳ ${c.length} sin enviar${err ? ` · <b>${err} con error</b>` : ''}`;
+  if (enviados) { toast(`${enviados} registro${enviados === 1 ? '' : 's'} guardado${enviados === 1 ? '' : 's'} sin señal ya ${enviados === 1 ? 'se envió' : 'se enviaron'}`, 'ok'); cargar(true); }
+}
+
+function verCola() {
+  const c = LS.get('ic_cola', []);
+  const nombreOp = id => { for (const k of Object.keys(OPS)) { const o = OPS[k].find(x => x.id === id); if (o) return INSUMOS[k].nombre + ' · ' + o.nombre; } return id === 'controlInv' ? 'Control físico' : id; };
+  verTodos('⏳ Registros guardados sin señal', c.length ? `<div class="tw"><table><thead><tr><th>Guardado</th><th>Registro</th><th>Fecha</th><th class="n">Cantidad</th><th>Estado</th><th></th></tr></thead><tbody>${c.map(x => `<tr><td>${esc(x.ts.slice(0, 16).replace('T', ' '))}</td><td>${esc(nombreOp(x.payload.accion))}${x.payload.insumo ? ' · ' + esc(x.payload.insumo) : ''}</td><td>${esc(x.payload.fecha || '')} ${esc(x.payload.hora || '')}</td><td class="n">${esc(String(x.payload.cantidad || x.payload.kg || x.payload.valor || ''))}</td><td>${x.error ? `<span class="tag t-bad" title="${esc(x.error)}">error</span> <small>${esc(x.error)}</small>` : '<span class="tag t-warn">pendiente</span>'}</td><td class="n"><button class="btn sm dan" data-desc="${esc(x.cid)}" type="button">Descartar</button></td></tr>`).join('')}</tbody></table></div><div class="acciones"><button class="btn pri" id="colaEnviar" type="button">📤 Enviar ahora</button></div><p class="nota">Se envían solos al volver la conexión. Cada registro lleva un código único, así que reintentar no lo duplica.</p>` : '<div class="empty">No hay registros pendientes</div>');
+  document.querySelectorAll('[data-desc]').forEach(b => { b.onclick = () => { if (!confirm('¿Descartar este registro? No se va a enviar.')) return; LS.set('ic_cola', LS.get('ic_cola', []).filter(x => x.cid !== b.dataset.desc)); pintarCola(); verCola(); }; });
+  if ($('colaEnviar')) $('colaEnviar').onclick = async () => { LS.set('ic_cola', LS.get('ic_cola', []).map(x => Object.assign({}, x, { error: '' }))); const n = await enviarCola(); verCola(); if (!n && navigator.onLine === false) toast('Todavía no hay conexión', 'warn'); };
+}
+
 function init() {
   aplicarUiCss();
+  window.onCola = pintarCola;
+  pintarCola();
+  window.addEventListener('online', () => enviarCola());
+  setInterval(() => enviarCola(), 60000);
+  setTimeout(() => enviarCola(), 4000);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   ST.per = LS.get('ic_per2', 'rango');
   $('btnTema').innerHTML = icoTema(); $('btnRefrescar').innerHTML = ICO.refrescar;
   $('btnTema').onclick = alternarTema;

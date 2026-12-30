@@ -199,3 +199,16 @@ En Administración › Reposición, por insumo: consumo medio, σ diaria, lead t
 - **Rol «Responsable de Insumos»** (permiso nuevo «Solo cargar control físico»): solo ve la pantalla **Control físico** (sin stock, gráficos ni comparaciones) y Mi cuenta. El servidor no le devuelve inventarios ni el sistema estimado.
 - **Recordatorio de control físico**: mail los días y la hora elegidos, con los insumos a contar y los roles destinatarios. Omite los insumos ya contados ese día. La pantalla de carga muestra los días de control y «Hoy toca».
 - Mails › Enviar prueba: suma «Pedido de novedades» y «Recordatorio de control físico».
+
+## v18 · Plan de producción, datos ordenados, sin conexión y copias
+
+- **Pronóstico con el plan de producción**: lee la hoja Necesidades del Cronograma de Producción (pallets por mes y ladrillo). Consumo diario = pallets del mes × cumplimiento histórico (consumo real de tarimas ÷ pallets planificados, en meses cerrados) × consumo por pallet de los últimos 90 días × peso del día de la semana. Tarjeta nueva en cada insumo (stock proyectado a 45 días, fecha de llegada a PP y SS). En Reposición, «Base de consumo»: histórico o plan (Necesidades, columna R); con «plan», SS, PP, cobertura, semáforo y mails usan el consumo pronosticado.
+- **Administración › Datos** (admin):
+  - Copia de seguridad en Drive: semanal (día y hora), conserva N copias y archiva el log de más de 180 días. Botón «Hacer copia ahora».
+  - Fuente única de controles: migra los controles 6:00 y los inventarios anteriores a ControlesFisicos, sin duplicar.
+  - Corrección de la fórmula «Sist (6:00)» de tarimas y cal (stock inicial − T1), con vista previa del efecto en el stock, confirmación y copia previa automática.
+  - Unificación de nombres de proveedor; informe de posibles duplicados y fechas inválidas; orden de hojas (encabezados fijos; las hojas de inventario anteriores se ocultan después de migrar).
+- **Ingresos**: el campo «Pedido» se filtra por el proveedor elegido.
+- **Vincular varios**: una lista de todos los ingresos sin asignar, con el pedido sugerido (mismo proveedor, el más antiguo con saldo) y filtro por proveedor. Las elecciones se conservan al cerrar la ventana y se guardan todas juntas con un clic. El vínculo de un pedido también permite marcar varios ingresos.
+- **Sin conexión**: los registros (ingresos, consumos, controles) se guardan en el dispositivo si no hay señal y se envían solos al volver (aviso «⏳ N sin enviar», con reintento y descarte). Cada registro lleva un código único, así que no se duplica. `sw.js` permite abrir la app sin señal con los últimos datos.
+- Archivos de Apps Script: nuevo `Mantenimiento.gs`; actualizados Code.gs, Mails.gs, Inventario.gs, Modelo.gs y appsscript.json (permiso de Drive). Web: app.js, datos.js, styles.css y **sw.js** (nuevo).

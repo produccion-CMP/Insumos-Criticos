@@ -84,17 +84,56 @@ const uiCfg = () => LS.get('ic_ui', null) || { ocultos: [] };
 const oculto = (vk, ins) => { const o = uiCfg().ocultos; return o.indexOf((ins || ST.vkIns || '*') + ':' + vk) >= 0 || o.indexOf('*:' + vk) >= 0; };
 function aplicarUi() { if (typeof aplicarUiCss === 'function' && typeof document !== 'undefined' && document.head) aplicarUiCss(); }
 
-async function apiPost(payload) {
+const ACC_OFFLINE = () => new Set(['controlInv'].concat(Object.values(OPS).flat().map(o => o.id).filter(i => i !== 'inventario')));
+
+function encolar(payload) {
+  const c = LS.get('ic_cola', []);
+  const s = sesion();
+  c.push({ cid: payload.cid, payload, ts: new Date().toISOString(), usuario: s ? s.usuario : '', error: '' });
+  LS.set('ic_cola', c);
+  if (window.onCola) window.onCola();
+  return 'Sin señal: el registro quedó guardado en este dispositivo y se envía solo cuando vuelva la conexión';
+}
+
+async function apiPost(payload, directo) {
   const { url, key } = conexion();
   if (!url) throw new Error('Configurá la URL de Apps Script en Administración › Conexión');
   const ses = sesion();
-  const r = await fetch(url, { method: 'POST', body: JSON.stringify(Object.assign({ key, token: ses ? ses.token : null }, payload)) });
+  const offOk = !directo && ACC_OFFLINE().has(payload.accion);
+  if (offOk && !payload.cid) payload = Object.assign({ cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) }, payload);
+  if (offOk && typeof navigator !== 'undefined' && navigator.onLine === false) return encolar(payload);
+  let r;
+  try { r = await fetch(url, { method: 'POST', body: JSON.stringify(Object.assign({ key, token: ses ? ses.token : null }, payload)) }); }
+  catch (e) { if (offOk) return encolar(payload); const er = new Error('Sin conexión con el servidor'); er.red = true; throw er; }
   const j = await r.json();
   if (!j.ok) {
     if (/Sesión vencida|Sesión .*requerida/i.test(j.error || '')) { LS.set('ic_ses', null); if (window.onSesionVencida) window.onSesionVencida(); }
     throw new Error(j.error || 'No se pudo guardar');
   }
   return j.msg !== undefined ? j.msg : j;
+}
+
+let enviandoCola = false;
+async function enviarCola() {
+  if (enviandoCola || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 0;
+  const c = LS.get('ic_cola', []);
+  if (!c.length || !sesion()) return 0;
+  enviandoCola = true;
+  let ok = 0;
+  try {
+    for (const it of c.slice()) {
+      try {
+        await apiPost(it.payload, true);
+        ok++;
+        LS.set('ic_cola', LS.get('ic_cola', []).filter(x => x.cid !== it.cid));
+      } catch (e) {
+        if (e.red) break;
+        LS.set('ic_cola', LS.get('ic_cola', []).map(x => (x.cid === it.cid ? Object.assign({}, x, { error: e.message }) : x)));
+      }
+    }
+  } finally { enviandoCola = false; }
+  if (window.onCola) window.onCola(ok);
+  return ok;
 }
 
 function construirModelo(D) {
@@ -160,6 +199,7 @@ function construirModelo(D) {
     const uopc = unidadesPedido(id);
     const ud = uopc.find(o => o.id === (nec && nec.unidadPedido)) || uopc.find(o => o.def) || uopc[0];
     ins.lote = { unidad: ud.id, multiplo: nec && nec.multiplo ? nec.multiplo : ud.mult };
+    ins.baseConsumo = nec && nec.baseConsumo === 'plan' ? 'plan' : 'historico';
     ins.politica = { tipo: nec && nec.tipoPedido === 'fijo' ? 'fijo' : 'max', fija: nec && nec.cantFija ? nec.cantFija : null };
     if (id !== 'gasoil') ingresosNetos(ins.movs);
     ins.est = { ltN: nec && nec.ltNormal ? nec.ltNormal : null, ltMax: nec && nec.ltMax ? nec.ltMax : null, nivel: nec && nec.nivelServicio ? nec.nivelServicio : 95, ciclo: nec && nec.ciclo ? nec.ciclo : 7, guardado: !!(nec && nec.ltNormal && nec.ltMax) };
@@ -169,6 +209,19 @@ function construirModelo(D) {
     ins.stock = ins.ultimo ? ins.ultimo.stock : null;
     ins.cobertura = ins.stock !== null && ins.medio ? ins.stock / ins.medio : null;
     ins.estado = ins.stock === null || ins.ss === null ? 'na' : (ins.stock < ins.ss ? 'bad' : (ins.stock < ins.pp ? 'warn' : 'ok'));
+  });
+  M.plan = planProduccion(D, M);
+  ORDEN.forEach(id => {
+    const x = M[id];
+    x.medioHist = x.medio;
+    x.medioPlan = M.plan.ok && id !== 'gasoil' ? medioPlan(M.plan, id, M.hoy, 30) : null;
+    if (x.baseConsumo === 'plan' && x.medioPlan) {
+      x.medio = x.medioPlan;
+      x.ss = Math.ceil(x.diasSS * x.medio);
+      x.pp = Math.ceil(x.diasPP * x.medio);
+      x.cobertura = x.stock !== null && x.medio ? x.stock / x.medio : null;
+      x.estado = x.stock === null || x.ss === null ? 'na' : (x.stock < x.ss ? 'bad' : (x.stock < x.pp ? 'warn' : 'ok'));
+    }
   });
   ['tarimas', 'stretch', 'cal'].forEach(id => {
     M[id].controlesInv = (D.controlesInv || []).filter(r => r[1] === id && r[14] !== 'Anulado').map(r => ({ id: r[0], f: r[2], hora: r[3], fis: r[4], unidad: r[5], sistSnap: r[6], metodo: r[7], consTurno: r[8], ingInc: r[9] !== false, resp: r[10], obs: r[11], usuario: r[12], registrado: r[13] }));
@@ -404,6 +457,63 @@ function controlesUnificados(id, x) {
     l.push({ origen: 'inventario anterior', f: r.f, hora: '', turno: '', fis, sis, dif: fis - sis, difPct: 100 * (fis - sis) / sis, estimado: false });
   });
   return l.sort((a, b) => (a.f + (a.hora || '') < b.f + (b.hora || '') ? 1 : -1));
+}
+
+function diasMes(m) { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).getUTCDate(); }
+
+function planProduccion(D, M) {
+  const meses = {};
+  (D.plan || []).forEach(r => { meses[r[0]] = (meses[r[0]] || 0) + (+r[2] || 0); });
+  const tar = M.tarimas;
+  const consMes = {};
+  tar.serie.forEach(r => { const m = r.f.slice(0, 7); consMes[m] = (consMes[m] || 0) + (r.cons || 0); });
+  const mesAct = M.hoy.slice(0, 7);
+  const cal = Object.keys(meses).filter(m => m < mesAct && consMes[m] > 0).sort();
+  const factores = cal.map(m => ({ mes: m, plan: meses[m], real: consMes[m], factor: consMes[m] / meses[m] }));
+  const factor = factores.length ? sumar(factores.map(f => f.real)) / sumar(factores.map(f => f.plan)) : 1;
+  const perfil = perfilSemanal(tar, M.fin, 12);
+  const mP = sumar(perfil.map(p => p.m)) / 7;
+  const peso = perfil.map(p => (mP > 0 ? p.m / mP : 1));
+  const desde = isoDn(dn(M.fin) - 90);
+  const tD = {};
+  tar.serie.filter(r => r.f > desde && r.f <= M.fin).forEach(r => { tD[r.f] = r; });
+  const sumT = sumar(Object.values(tD).map(r => r.cons || 0));
+  const ratio = { tarimas: sumT ? (sumT + sumar(Object.values(tD).map(r => r.desc || 0))) / sumT : 1 };
+  ['stretch', 'cal'].forEach(id => {
+    const l = M[id].serie.filter(r => r.f > desde && r.f <= M.fin && r.cons > 0 && tD[r.f] && tD[r.f].cons > 0);
+    const t = sumar(l.map(r => tD[r.f].cons));
+    ratio[id] = t ? sumar(l, 'cons') / t : null;
+  });
+  return { ok: Object.keys(meses).length > 0, meses, factor, factores, peso, ratio, mesesFuturos: Object.keys(meses).filter(m => m >= mesAct).sort() };
+}
+
+function consumoPlanDia(plan, id, iso) {
+  const m = iso.slice(0, 7);
+  if (!plan.ok || !plan.meses[m] || !plan.ratio[id]) return null;
+  return plan.meses[m] * plan.factor / diasMes(m) * plan.peso[diaSem(iso)] * plan.ratio[id];
+}
+
+function medioPlan(plan, id, hoy, dias) {
+  let t = 0, n = 0;
+  for (let k = 0; k < dias; k++) { const v = consumoPlanDia(plan, id, isoDn(dn(hoy) + k)); if (v !== null) { t += v; n++; } }
+  return n >= Math.min(7, dias) ? t / n : null;
+}
+
+function pronosticoPlan(plan, id, x, desde, dias) {
+  let acc = 0, cub = 0, fechaPP = null, fechaSS = null;
+  const serie = [];
+  for (let k = 0; k < dias; k++) {
+    const iso = isoDn(dn(desde) + k);
+    const v = consumoPlanDia(plan, id, iso);
+    const c = v !== null ? v : (x.medioHist || 0);
+    if (v !== null) cub++;
+    acc += c;
+    const st = x.stock - acc;
+    serie.push({ f: iso, cons: c, stock: st, plan: v !== null });
+    if (!fechaPP && x.pp !== null && st <= x.pp) fechaPP = iso;
+    if (!fechaSS && x.ss !== null && st <= x.ss) fechaSS = iso;
+  }
+  return { total: acc, cubiertos: cub, dias, serie, fechaPP, fechaSS };
 }
 
 function pedidosPendientes(x) { return (x.pedidos || []).filter(p => p.estado === 'Pendiente' || p.estado === 'Parcial'); }
