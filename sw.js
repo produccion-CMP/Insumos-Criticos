@@ -1,4 +1,4 @@
-const CACHE = 'insumos-v18';
+const CACHE = 'insumos-v19';
 const BASE = ['./', 'index.html', 'styles.css', 'config.js', 'datos.js', 'app.js', 'img/logo-cmp.png', 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'];
 
 self.addEventListener('install', e => {

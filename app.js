@@ -997,7 +997,7 @@ function campoHtml(c, op, ins) {
     case 'pedido': {
       const ps = ST.modelo ? pedidosPendientes(ST.modelo[ins]).slice().sort((a, b) => (a.f < b.f ? -1 : 1)) : [];
       const sel = ST.regPedido && ps.some(p => p.id === ST.regPedido) ? ST.regPedido : (ps[0] ? ps[0].id : '');
-      return `<label class="f">📦 Pedido Finnegans<select name="pedido"><option value="">(sin pedido)</option>${ps.map(p => `<option value="${esc(p.id)}" data-prov="${esc(claveProvCli(p.prov))}" ${p.id === sel ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.periodo ? ' · ' + fMes(p.periodo) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) + ' ' + INSUMOS[ins].u : ''}</option>`).join('')}</select></label>`;
+      return `<label class="f">📦 Pedido Finnegans<select name="pedido"><option value="">(sin pedido)</option>${ps.map(p => `<option value="${esc(p.id)}" data-prov="${esc(claveProvCli(p.prov))}" ${p.id === sel ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.periodo ? ' · ' + fMes(p.periodo) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) + ' ' + INSUMOS[ins].u : ''}</option>`).join('')}</select></label><label class="chk full"><span class="switch"><input type="checkbox" id="regRepartir" ${ST.repartir === false ? '' : 'checked'}><span></span></span>Si la entrega supera el saldo, pasar el excedente al siguiente pedido abierto del mismo proveedor</label><div class="full rep-prev" id="repPrev" hidden></div>`;
     }
     case 'obs': return '<label class="f w2">💬 Observaciones<input type="text" name="obs" maxlength="200"></label>';
     case 'sobrescribir': return '<label class="chk full"><span class="switch"><input type="checkbox" name="sobrescribir"><span></span></span>Sobrescribir si ya hay un consumo cargado</label>';
@@ -1048,7 +1048,20 @@ function vistaRegistrar() {
     inP.addEventListener('input', filtrar);
     filtrar();
   }
-  f.oninput = () => vistaPrevia(ins, op);
+  const repPrev = () => {
+    const el = $('repPrev');
+    if (!el || !selP || !ST.modelo) return;
+    const fd = new FormData(f);
+    const q = parseFloat(fd.get('cantidad') || fd.get('kg') || fd.get('valor'));
+    if (!selP.value || !(q > 0)) { el.hidden = true; return; }
+    const peds = pedidosPendientes(ST.modelo[ins]).map(p => Object.assign({ ins }, p));
+    const r = repartoIngreso(peds, saldosPedidos(peds), { cant: q, libre: q, prov: fd.get('proveedor') || '', f: fd.get('fecha') || hoyLocal() }, selP.value, $('regRepartir').checked);
+    el.hidden = false;
+    el.innerHTML = textoRepartoCli(r, INSUMOS[ins].u, true);
+  };
+  if ($('regRepartir')) $('regRepartir').onchange = ev => { ST.repartir = ev.target.checked; repPrev(); };
+  repPrev();
+  f.oninput = () => { vistaPrevia(ins, op); repPrev(); };
   f.onreset = () => setTimeout(() => vistaPrevia(ins, op), 0);
   f.onsubmit = e => enviar(e, ins, op);
 }
@@ -1111,6 +1124,7 @@ async function enviar(e, ins, op) {
   const fd = new FormData($('formReg'));
   const p = { accion: op.id, insumo: ins };
   op.campos.forEach(c => { if (c === 'sobrescribir') p.sobrescribir = fd.get('sobrescribir') === 'on'; else if (c === 'provTexto') p.proveedor = fd.get('proveedor'); else p[c] = fd.get(c); });
+  if (p.pedido) p.repartir = $('regRepartir') ? $('regRepartir').checked : true;
   const b = $('btnGuardar');
   b.disabled = true;
   b.textContent = '⏳ Guardando…';
@@ -1606,14 +1620,21 @@ function vistaControlCarga() {
   };
 }
 
-function sugerirVinculos(libres, pedidos) {
-  const saldo = {};
-  pedidos.forEach(p => { saldo[p.id] = p.saldo === null ? Infinity : p.saldo; });
+const ordMov = (u1, u2) => (u1.f < u2.f ? -1 : u1.f > u2.f ? 1 : u1.fila - u2.fila);
+
+function textoRepartoCli(r, u, largo) {
+  if (!r.partes.length) return `<span class="up">⚠️ El pedido elegido ya no tiene saldo${largo ? ' y no hay otro pedido abierto de ese proveedor: el ingreso queda sin asignar' : ''}.</span>`;
+  const t = r.partes.map(x => `<b>${fmt(x.q)} ${u}</b> → Nº ${esc(x.p.numero)}${x.completa ? ' <small>(lo completa)</small>' : ''}`).join(' · ');
+  return (largo ? '📦 Reparto: ' : '') + t + (r.resto > 0 ? ` · <b>${fmt(r.resto)} ${u}</b> quedan libres` : '');
+}
+
+function sugerirVinculos(libres, pedidos, repartir) {
+  const saldo = saldosPedidos(pedidos);
   const out = {};
-  libres.slice().sort((u1, u2) => (u1.f < u2.f ? -1 : 1)).forEach(m => {
+  libres.slice().sort(ordMov).forEach(m => {
     const k = claveProvCli(m.prov);
-    const c = pedidos.filter(p => p.ins === m.ins && p.f <= isoDn(dn(m.f) + 3) && saldo[p.id] >= m.cant * 0.5 && (!k || !p.prov || claveProvCli(p.prov) === k)).sort((p1, p2) => (p1.f < p2.f ? -1 : 1))[0];
-    if (c) { out[m.hoja + ':' + m.fila] = c.id; saldo[c.id] -= m.cant; }
+    const c = pedidos.filter(p => p.ins === m.ins && p.f <= isoDn(dn(m.f) + 3) && saldo[p.id] > 0 && (!k || !p.prov || claveProvCli(p.prov) === k)).sort((p1, p2) => (p1.f < p2.f ? -1 : p1.f > p2.f ? 1 : Number(p1.numero) - Number(p2.numero)))[0];
+    if (c) { out[m.hoja + ':' + m.fila] = c.id; repartoIngreso(pedidos, saldo, m, c.id, repartir); }
   });
   return out;
 }
@@ -1621,28 +1642,36 @@ function sugerirVinculos(libres, pedidos) {
 function abrirVinculos(todos, M, post, pedidoId) {
   const abiertos = todos.filter(p => p.abierto);
   const fijo = pedidoId ? todos.find(p => p.id === pedidoId) : null;
-  const usados = new Set(ORDEN.flatMap(i => (M[i].recepciones || []).map(r => r.hoja + ':' + r.fila)));
   const insL = fijo ? [fijo.ins] : ORDEN.filter(i => abiertos.some(p => p.ins === i));
   const desde = isoDn(dn((fijo ? fijo.f : abiertos.reduce((mn, p) => (p.f < mn ? p.f : mn), M.hoy))) - 7);
-  const libres = insL.flatMap(i => (M[i].movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0 && m.f >= desde && !usados.has(m.hoja + ':' + m.fila)).map(m => Object.assign({ ins: i }, m)));
-  const sug = fijo ? Object.fromEntries(libres.map(m => [m.hoja + ':' + m.fila, ''])) : sugerirVinculos(libres, abiertos);
+  const libres = insL.flatMap(i => (M[i].movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0 && m.f >= desde && m.libre > 0).map(m => Object.assign({ ins: i }, m)));
+  const rp = () => ST.vincRepartir !== false;
+  const sug = fijo ? Object.fromEntries(libres.map(m => [m.hoja + ':' + m.fila, ''])) : sugerirVinculos(libres, abiertos, rp());
   ST.vincSel = ST.vincSel || {};
   const sel = Object.assign({}, sug, fijo ? {} : ST.vincSel);
   const provs = Array.from(new Set(libres.map(m => m.prov).filter(Boolean))).sort();
   const pinta = () => {
     const fp = ST.vincProv || '';
-    const vis = libres.filter(m => !fp || m.prov === fp).sort((u1, u2) => (u1.f < u2.f ? -1 : 1));
+    const vis = libres.filter(m => !fp || m.prov === fp).sort(ordMov);
     const opts = m => abiertos.filter(p => p.ins === m.ins);
+    const saldo = saldosPedidos(abiertos);
+    const rep = {};
+    libres.slice().sort(ordMov).forEach(m => { const k = m.hoja + ':' + m.fila; if (sel[k]) rep[k] = repartoIngreso(abiertos, saldo, m, sel[k], rp()); });
     const elegidos = Object.entries(sel).filter(([, v]) => v).length;
+    const divid = Object.values(rep).filter(r => r.partes.length > 1).length;
+    const cantTxt = m => `${fmt(m.libre)} ${INSUMOS[m.ins].u}${m.asig > 0 ? `<br><small class="muted">libre de ${fmt(m.cant)}</small>` : ''}`;
+    const repTxt = k => { const r = rep[k]; if (!r) return ''; return (r.partes.length > 1 || r.resto > 0 || !r.partes.length) ? `<div class="rep-fila">${textoRepartoCli(r, '', false)}</div>` : ''; };
     $('detCuerpo').innerHTML = `${provs.length > 1 ? `<div class="chips-prov"><button type="button" data-fp="" class="${fp ? '' : 'on'}">Todos</button>${provs.map(p => `<button type="button" data-fp="${esc(p)}" class="${fp === p ? 'on' : ''}">${esc(p)}</button>`).join('')}</div>` : ''}
-      ${vis.length ? `<div class="tw"><table><thead><tr>${fijo ? '<th></th>' : ''}<th>Fecha</th><th>Insumo</th><th class="n">Cantidad</th><th>Proveedor · remito</th>${fijo ? '' : '<th>Pedido</th>'}</tr></thead><tbody>${vis.map(m => { const k = m.hoja + ':' + m.fila; return `<tr>${fijo ? `<td><input type="checkbox" data-vk="${k}" ${sel[k] ? 'checked' : ''}></td>` : ''}<td>${fFecha(m.f)}</td><td>${INSUMOS[m.ins].nombre}</td><td class="n">${fmt(m.cant)} ${INSUMOS[m.ins].u}</td><td>${esc([m.prov, m.remito].filter(Boolean).join(' · ') || '—')}</td>${fijo ? '' : `<td><select data-vs="${k}"><option value="">(sin vincular)</option>${opts(m).map(p => `<option value="${esc(p.id)}" ${sel[k] === p.id ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.prov ? ' · ' + esc(p.prov) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) : ''}</option>`).join('')}</select></td>`}</tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No hay ingresos sin asignar en este período</div>'}
-      <div class="vinc-pie"><span class="muted">${fijo ? `Pedido Nº ${esc(fijo.numero)} · marcá los ingresos que le corresponden.` : 'Sugerencia: pedido abierto más antiguo del mismo proveedor, descontando su saldo. Cambiá lo que haga falta: nada se guarda hasta que tocás el botón.'}</span>
+      <label class="chk"><span class="switch"><input type="checkbox" id="vincRep" ${rp() ? 'checked' : ''}><span></span></span>Si una entrega supera el saldo del pedido, pasar el excedente al siguiente pedido abierto del mismo proveedor (lo que sobra queda libre)</label>
+      ${vis.length ? `<div class="tw"><table><thead><tr>${fijo ? '<th></th>' : ''}<th>Fecha</th><th>Insumo</th><th class="n">Cantidad</th><th>Proveedor · remito</th>${fijo ? '<th>Reparto</th>' : '<th>Pedido</th>'}</tr></thead><tbody>${vis.map(m => { const k = m.hoja + ':' + m.fila; return `<tr>${fijo ? `<td><input type="checkbox" data-vk="${k}" ${sel[k] ? 'checked' : ''}></td>` : ''}<td>${fFecha(m.f)}</td><td>${INSUMOS[m.ins].nombre}</td><td class="n">${cantTxt(m)}</td><td>${esc([m.prov, m.remito].filter(Boolean).join(' · ') || '—')}</td>${fijo ? `<td>${repTxt(k)}</td>` : `<td><select data-vs="${k}"><option value="">(sin vincular)</option>${opts(m).map(p => `<option value="${esc(p.id)}" ${sel[k] === p.id ? 'selected' : ''}>Nº ${esc(p.numero)} · ${fFecha(p.f).slice(0, 5)}${p.prov ? ' · ' + esc(p.prov) : ''}${p.saldo !== null ? ' · saldo ' + fmt(p.saldo) : ''}</option>`).join('')}</select>${repTxt(k)}</td>`}</tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No hay ingresos sin asignar en este período</div>'}
+      <div class="vinc-pie"><span class="muted">${fijo ? `Pedido Nº ${esc(fijo.numero)} · marcá los ingresos que le corresponden.` : 'Sugerencia: pedido abierto más antiguo del mismo proveedor, descontando su saldo. Nada se guarda hasta que tocás el botón.'}${divid ? ` <b>${divid} ingreso${divid === 1 ? '' : 's'} se reparte${divid === 1 ? '' : 'n'} entre dos o más pedidos.</b>` : ''}</span>
       <button class="btn pri" id="vincGuardar" type="button" ${elegidos ? '' : 'disabled'}>💾 Guardar ${elegidos} vínculo${elegidos === 1 ? '' : 's'}</button></div>`;
     $('detCuerpo').querySelectorAll('[data-fp]').forEach(b => { b.onclick = () => { ST.vincProv = b.dataset.fp; pinta(); }; });
     $('detCuerpo').querySelectorAll('[data-vs]').forEach(s => { s.onchange = () => { sel[s.dataset.vs] = s.value; ST.vincSel[s.dataset.vs] = s.value; pinta(); }; });
     $('detCuerpo').querySelectorAll('[data-vk]').forEach(c => { c.onchange = () => { sel[c.dataset.vk] = c.checked ? fijo.id : ''; pinta(); }; });
+    $('vincRep').onchange = ev => { ST.vincRepartir = ev.target.checked; pinta(); };
     $('vincGuardar').onclick = () => {
-      const items = Object.entries(sel).filter(([, v]) => v).map(([k, v]) => { const [hoja, fila] = k.split(':'); return { pedidoId: v, hoja, fila: +fila }; });
+      const items = libres.slice().sort(ordMov).filter(m => sel[m.hoja + ':' + m.fila]).map(m => ({ pedidoId: sel[m.hoja + ':' + m.fila], hoja: m.hoja, fila: m.fila, repartir: rp() }));
       ST.vincSel = {};
       post({ accion: 'vincularLote', items }, `Vinculando ${items.length} ingreso${items.length === 1 ? '' : 's'}…`);
     };
@@ -1802,8 +1831,6 @@ async function vistaDatos() {
     post({ accion: 'normalizarProveedores', elegidos }, 'Unificando nombres…');
   };
 }
-
-function claveProvCli(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
 
 function vistaAvisar() {
   $('adm').innerHTML = `<div class="card"><div class="card-h"><div class="t"><h3>📣 Avisar al administrador</h3><span class="sub">Informá un problema, un faltante o cualquier novedad sobre un insumo. Solo lo ve el administrador.</span></div></div>
@@ -2109,7 +2136,7 @@ function cabeceraInforme(titulo, p0, P) {
   const ses = sesion();
   const ahora = new Date();
   return `<header class="inf-cab"><img src="img/logo-cmp.png" alt=""><div><div class="inf-emp">Cerámica Marcos Paz · Planta Cevil</div><h2>${esc(titulo)}</h2><div class="inf-sub">Control de insumos críticos</div></div>
-    <dl><dt>Período</dt><dd>${esc(p0.nombre)}: ${fFecha(p0.a)} al ${fFecha(p0.b)}</dd><dt>Comparado con</dt><dd>${p0.cmp ? esc(P[p0.cmp].nombre) + ' (' + fFecha(P[p0.cmp].a) + ' al ' + fFecha(P[p0.cmp].b) + ')' : '—'}</dd><dt>Emitido</dt><dd>${ahora.toLocaleDateString('es-AR')} ${ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })}</dd><dt>Emitido por</dt><dd>${esc(ses ? ses.nombre || ses.usuario : '—')}</dd></dl></header>`;
+    <dl><dt>Período</dt><dd>${esc(p0.nombre)}: ${fFecha(p0.a)} al ${fFecha(p0.b)}</dd><dt>${p0.cmpTxt ? 'Períodos' : 'Comparado con'}</dt><dd>${p0.cmpTxt ? esc(p0.cmpTxt) : p0.cmp ? esc(P[p0.cmp].nombre) + ' (' + fFecha(P[p0.cmp].a) + ' al ' + fFecha(P[p0.cmp].b) + ')' : '—'}</dd><dt>Emitido</dt><dd>${ahora.toLocaleDateString('es-AR')} ${ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })}</dd><dt>Emitido por</dt><dd>${esc(ses ? ses.nombre || ses.usuario : '—')}</dd></dl></header>`;
 }
 
 function glosarioInforme(claves) {
@@ -2276,17 +2303,162 @@ function tablaInventarioInf(x, p, u) {
   return `<div class="inf-sec"><h3 class="inf-h">Inventario físico contra sistema [${u}] · uso interno</h3><table><thead><tr><th>Fecha</th><th class="n">Físico</th><th class="n">Sistema</th><th class="n">Diferencia</th></tr></thead><tbody>${inv.map(r => { const d = 100 * (r.sis - r.fis) / r.sis; return `<tr><td>${fFecha(r.f)}</td><td class="n">${fmt(r.fis)}</td><td class="n">${fmt(r.sis)}</td><td class="n"><span class="${Math.abs(d) > 5 ? 'up' : 'dn'}">${pct(d)}</span></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 
-function construirInforme(scope, pid, pre) {
-  const r = scope === 'general' ? informeGeneral(pid, pre) : informeInsumo(scope, pid, pre);
+const GRAN = [{ id: 'semana', n: 'Semanas', max: 13 }, { id: 'mes', n: 'Meses', max: 13 }, { id: 'trim', n: 'Trimestres', max: 12 }, { id: 'sem', n: 'Semestres', max: 10 }];
+
+function lunes(iso) { return isoDn(dn(iso) - ((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7)); }
+
+function semIso(iso) {
+  const d = new Date(lunes(iso) + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + 3);
+  const y = d.getUTCFullYear();
+  return { y, w: 1 + Math.floor((dn(d.toISOString().slice(0, 10)) - dn(lunes(y + '-01-04'))) / 7) };
+}
+
+function idPeriodo(g, iso) {
+  const y = iso.slice(0, 4), m = +iso.slice(5, 7);
+  if (g === 'semana') return lunes(iso);
+  if (g === 'mes') return iso.slice(0, 7);
+  if (g === 'trim') return y + '-T' + (Math.floor((m - 1) / 3) + 1);
+  return y + '-S' + (m <= 6 ? 1 : 2);
+}
+
+function rangoPeriodo(g, id) {
+  if (g === 'semana') { const s = semIso(id); return { id, a: id, b: isoDn(dn(id) + 6), nombre: `Sem ${s.w} · ${fFecha(id).slice(0, 5)}`, largo: `Semana ${s.w} (${fFecha(id).slice(0, 5)} al ${fFecha(isoDn(dn(id) + 6)).slice(0, 5)}/${id.slice(2, 4)})` }; }
+  const y = +id.slice(0, 4);
+  if (g === 'mes') { const m = +id.slice(5, 7); return { id, a: id + '-01', b: isoDn(Date.UTC(y, m, 1) / 864e5 - 1), nombre: fMes(id), largo: MESES[m - 1] + ' ' + y }; }
+  const n = +id.slice(-1), k = g === 'trim' ? 3 : 6;
+  return { id, a: isoDn(Date.UTC(y, (n - 1) * k, 1) / 864e5), b: isoDn(Date.UTC(y, n * k, 1) / 864e5 - 1), nombre: (g === 'trim' ? 'T' + n : 'S' + n) + ' ' + y, largo: (g === 'trim' ? n + 'º trimestre ' : (n === 1 ? '1er' : '2do') + ' semestre ') + y };
+}
+
+function sigPeriodo(g, id) { return idPeriodo(g, isoDn(dn(rangoPeriodo(g, id).b) + 1)); }
+function antPeriodo(g, id) { return idPeriodo(g, isoDn(dn(rangoPeriodo(g, id).a) - 1)); }
+function anioAntPeriodo(g, id) { return g === 'semana' ? lunes(isoDn(dn(id) - 364)) : (+id.slice(0, 4) - 1) + id.slice(4); }
+
+function listaPeriodos(g) {
+  const M = ST.modelo;
+  const ini = ORDEN.map(i => M[i].inicio).filter(Boolean).sort()[0] || M.fin;
+  const out = [];
+  let id = idPeriodo(g, ini);
+  const ult = idPeriodo(g, M.fin);
+  for (let i = 0; i < 600 && id <= ult; i++) { out.push(id); id = sigPeriodo(g, id); }
+  return out;
+}
+
+function cfgCmp() {
+  const c = Object.assign({ g: 'mes', desde: '', hasta: '', extra: [] }, LS.get('ic_cmp', {}));
+  if (!GRAN.find(x => x.id === c.g)) c.g = 'mes';
+  const lista = listaPeriodos(c.g);
+  const def = { semana: 8, mes: 6, trim: 4, sem: 4 }[c.g];
+  if (lista.indexOf(c.hasta) < 0) c.hasta = lista[lista.length - 1];
+  if (lista.indexOf(c.desde) < 0 || c.desde > c.hasta) c.desde = lista[Math.max(lista.indexOf(c.hasta) - def + 1, 0)];
+  c.extra = (c.extra || []).filter(x => lista.indexOf(x) >= 0);
+  return { c, lista };
+}
+
+function periodosElegidos(c, lista) {
+  const max = GRAN.find(x => x.id === c.g).max;
+  const ids = Array.from(new Set(lista.filter(x => x >= c.desde && x <= c.hasta).concat(c.extra))).sort();
+  return { ids: ids.slice(-max), cortados: Math.max(ids.length - max, 0) };
+}
+
+function kpisCmp(id, r) {
+  const M = ST.modelo, x = M[id];
+  const b = r.b > M.fin ? M.fin : r.b;
+  if (r.a > M.fin || b < x.inicio) return null;
+  const k = kpis(id, { a: r.a, b });
+  if (k.sinDatos) return null;
+  const st = x.serie.filter(s => s.f >= r.a && s.f <= b && s.stock !== null && s.stock !== undefined);
+  k.stockFin = st.length ? st[st.length - 1].stock : null;
+  k.parcial = r.b > M.fin || r.a < x.inicio;
+  k.bReal = b;
+  return k;
+}
+
+function controlCmpHtml(c, lista) {
+  const op = (sel) => lista.slice().reverse().map(id => `<option value="${id}" ${id === sel ? 'selected' : ''}>${esc(rangoPeriodo(c.g, id).largo)}</option>`).join('');
+  const { ids, cortados } = periodosElegidos(c, lista);
+  return `<div class="card no-print cmp-ctrl">
+    <div class="cmp-fila"><div class="seg" id="segGran">${GRAN.map(x => `<button data-g="${x.id}" class="${x.id === c.g ? 'on' : ''}">${x.n}</button>`).join('')}</div>
+      <label class="f">Desde<select id="cmpDesde">${op(c.desde)}</select></label>
+      <label class="f">Hasta<select id="cmpHasta">${op(c.hasta)}</select></label>
+      <label class="f">Agregar un período suelto<select id="cmpExtra"><option value="">Elegir…</option>${op('')}</select></label>
+      <button class="btn" id="cmpAnioAnt" type="button" title="Agrega los mismos períodos del año anterior">＋ Mismo período del año anterior</button></div>
+    <div class="cmp-chips">${ids.map(id => `<span class="chip-per ${c.extra.indexOf(id) >= 0 && !(id >= c.desde && id <= c.hasta) ? 'suelto' : ''}">${esc(rangoPeriodo(c.g, id).nombre)}${c.extra.indexOf(id) >= 0 ? ` <button type="button" data-qx="${id}" aria-label="Quitar">✕</button>` : ''}</span>`).join('')}${c.extra.length ? '<button class="btn sm" id="cmpLimpiar" type="button">Quitar sueltos</button>' : ''}</div>
+    ${cortados ? `<p class="nota">Se muestran los últimos ${ids.length} períodos (máximo para que entre en A4); quedaron ${cortados} afuera.</p>` : ''}</div>`;
+}
+
+function ligarCmp(c) {
+  const guardar = () => { LS.set('ic_cmp', c); vistaInforme(); };
+  $('segGran').querySelectorAll('button').forEach(b => { b.onclick = () => { c.g = b.dataset.g; c.desde = ''; c.hasta = ''; c.extra = []; guardar(); }; });
+  requestAnimationFrame(() => moverPill($('segGran')));
+  $('cmpDesde').onchange = ev => { c.desde = ev.target.value; if (c.desde > c.hasta) c.hasta = c.desde; guardar(); };
+  $('cmpHasta').onchange = ev => { c.hasta = ev.target.value; if (c.desde > c.hasta) c.desde = c.hasta; guardar(); };
+  $('cmpExtra').onchange = ev => { if (ev.target.value && c.extra.indexOf(ev.target.value) < 0) c.extra.push(ev.target.value); guardar(); };
+  $('cmpAnioAnt').onclick = () => { const l = listaPeriodos(c.g); listaPeriodos(c.g).filter(x => x >= c.desde && x <= c.hasta).forEach(x => { const y = anioAntPeriodo(c.g, x); if (l.indexOf(y) >= 0 && c.extra.indexOf(y) < 0) c.extra.push(y); }); guardar(); };
+  document.querySelectorAll('[data-qx]').forEach(b => { b.onclick = () => { c.extra = c.extra.filter(x => x !== b.dataset.qx); guardar(); }; });
+  if ($('cmpLimpiar')) $('cmpLimpiar').onclick = () => { c.extra = []; guardar(); };
+}
+
+function informeComparativo(scope, pre) {
+  const M = ST.modelo;
+  const { c, lista } = cfgCmp();
+  const { ids } = periodosElegidos(c, lista);
+  const R = ids.map(id => rangoPeriodo(c.g, id));
+  const insL = scope === 'general' ? ORDEN : [scope];
+  const gN = { semana: 'semanal', mes: 'mensual', trim: 'trimestral', sem: 'semestral' }[c.g];
+  const K = {};
+  insL.forEach(id => { K[id] = R.map(r => kpisCmp(id, r)); });
+  const vr = (a, b) => (a === null || a === undefined || !b) ? null : 100 * (a - b) / b;
+  const consecutivo = i => i > 0 && antPeriodo(c.g, ids[i]) === ids[i - 1];
+  const encab = R.map((r, i) => `<th class="n">${esc(r.nombre)}${insL.some(id => K[id][i] && K[id][i].parcial) ? '<sup>p</sup>' : ''}</th>`).join('');
+  const resumen = `<table class="inf-tabla cmp-tab"><thead><tr><th>Consumo diario</th>${encab}</tr></thead><tbody>${insL.map(id => { const I = INSUMOS[id]; return `<tr><td>${I.ico} ${I.nombre} <small>[${I.u}/día]</small></td>${K[id].map((k, i) => { if (!k) return '<td class="n">—</td>'; const ant = i ? K[id][i - 1] : null; const d = ant ? vr(k.lDia, ant.lDia) : null; return `<td class="n"><b>${fmt(k.lDia, I.dec)}</b>${d !== null ? `<br><small class="${dClase(d)}">${delta(d)}</small>` : ''}</td>`; }).join('')}</tr>`; }).join('')}</tbody></table>`;
+  const filasDe = id => {
+    const I = INSUMOS[id], u = I.u, dec = I.dec;
+    const f = [
+      ['Días con datos', 'diasDatos', 0], [`Consumo total [${u}]`, 'cons', 0, true], [`Consumo diario [${u}/día]`, 'lDia', dec, true], [`Por día operativo [${u}/día]`, 'lDiaOp', dec],
+      ['Días con consumo', 'diasConsumo', 0], [`Día pico [${u}]`, 'pico', 0], [`${id === 'gasoil' ? 'Cargas de cisterna' : 'Ingresos netos'} [${u}]`, 'ingTotal', 0, true], ['Entregas', 'entregas', 0],
+      [`Stock promedio [${u}]`, 'stockProm', 0, true], [`Stock al cierre [${u}]`, 'stockFin', 0], ['Cobertura promedio [días]', 'coberturaProm', 1], ['Días bajo SS', 'diasBajoSS', 0]
+    ];
+    if (id === 'tarimas') f.push(['Descarte [u]', 'descarte', 0], ['Descarte [%]', 'descartePct', 1]);
+    if (id === 'stretch') f.push(['Stretch por pallet [g]', 'grPallet', 0, true]);
+    if (id === 'gasoil') f.push(['Despachos', 'despachos', 0], ['Litros por despacho', 'lDespacho', 1]);
+    return f;
+  };
+  const tablaIns = id => `<table class="inf-tabla cmp-tab"><thead><tr><th>Indicador</th>${encab}<th class="n">Var. últ. / 1º</th></tr></thead><tbody>${filasDe(id).map(([n, key, dec, conVar]) => { const v = K[id].map(k => (k ? k[key] : null)); const comp = v.filter((x, i) => x !== null && x !== undefined && K[id][i] && !K[id][i].parcial); const pri = comp[0], ul = comp[comp.length - 1]; const tot = conVar && key !== 'cons' && key !== 'ingTotal' ? vr(ul, pri) : (conVar ? null : null); return `<tr><td>${n}</td>${v.map((x, i) => { const d = conVar && i && consecutivo(i) && key !== 'cons' && key !== 'ingTotal' ? vr(x, v[i - 1]) : null; return `<td class="n">${fmt(x, dec)}${d !== null ? `<br><small class="${dClase(d)}">${delta(d)}</small>` : ''}</td>`; }).join('')}<td class="n">${tot !== null ? `<span class="${dClase(tot)}">${delta(tot)}</span>` : ''}</td></tr>`; }).join('')}</tbody></table>`;
+  const bloques = insL.map((id, n) => `<div class="inf-sec"><h3 class="inf-h">${n + 2} · ${INSUMOS[id].ico} ${INSUMOS[id].nombre}</h3><div class="inf-chart medio"><canvas id="${pre}-cmp-${id}"></canvas></div>${tablaIns(id)}</div>`).join('');
+  const parc = R.some((r, i) => insL.some(id => K[id][i] && K[id][i].parcial));
+  const hayHueco = ids.some((x, i) => i && !consecutivo(i));
+  const p0 = { nombre: 'Comparativo ' + gN, a: R.length ? R[0].a : M.fin, b: R.length ? (R[R.length - 1].b > M.fin ? M.fin : R[R.length - 1].b) : M.fin, cmpTxt: R.length + ' períodos: ' + R.map(r => r.nombre).join(', ') };
+  const html = `<article class="informe">${cabeceraInforme('Informe comparativo ' + gN + (scope === 'general' ? ' de insumos críticos' : ' de ' + INSUMOS[scope].nombre.toLowerCase()), p0, {})}
+    ${R.length ? `<h3 class="inf-h">1 · Consumo diario por período</h3>${resumen}${bloques}` : '<div class="empty">Elegí al menos un período</div>'}
+    <div class="inf-sec"><p class="nota">Consumo diario = consumo ÷ días con datos del período, por eso se puede comparar entre períodos de distinta duración. Debajo de cada valor, variación contra la columna anterior${hayHueco ? ' (solo cuando son períodos consecutivos)' : ''}. «Var. últ. / 1º»: último período contra el primero. Los totales (consumo e ingresos) no se comparan en % porque dependen de la cantidad de días.${parc ? ' <sup>p</sup> Período parcial: todavía en curso o con datos desde una fecha posterior a su inicio.' : ''}</p></div>
+    ${glosarioInforme(['SS', 'Cobertura', 'Día operativo', 'Var.', 'u', 'kg', 'L'])}
+    <footer class="inf-pie">Fuente: planillas «Stock Insumos Criticos CEVIL» y «Combustible CMP». Datos al ${fFecha(M.fin)}.</footer></article>`;
+  const dibujar = () => insL.forEach(id => {
+    const ci = colorIns(id), I = INSUMOS[id];
+    grafico(`${pre}-cmp-${id}`, {
+      type: 'bar',
+      data: { labels: R.map(r => r.nombre), datasets: [
+        { label: `Consumo diario [${I.u}/día]`, data: K[id].map(k => (k ? k.lDia : null)), backgroundColor: K[id].map(k => (k && k.parcial ? alfa(ci, .4) : ci)), borderRadius: 3, yAxisID: 'y' },
+        { label: `Ingresos diarios [${I.u}/día]`, data: K[id].map(k => (k && k.diasDatos ? k.ingTotal / k.diasDatos : null)), backgroundColor: alfa(cv('--muted'), .35), borderRadius: 3, yAxisID: 'y' }
+      ] },
+      options: { animation: false, devicePixelRatio: 2, maintainAspectRatio: false, plugins: { legend: { display: true, position: 'bottom', labels: { boxWidth: 10, font: { size: 8.5 } } }, tooltip: { callbacks: { label: t => t.dataset.label + ': ' + fmt(t.raw, I.dec) } } }, scales: { x: Object.assign(ejeX(), { ticks: { maxRotation: 0, autoSkip: false, font: { size: 8.5 } } }), y: Object.assign(ejeY(0), { ticks: { callback: v => fmt(v), font: { size: 8.5 } } }) } }
+    });
+  });
+  return { html, dibujar };
+}
+
+function construirInforme(scope, pid, pre, tipo) {
+  const r = tipo === 'cmp' ? informeComparativo(scope, pre) : scope === 'general' ? informeGeneral(pid, pre) : informeInsumo(scope, pid, pre);
   r.html = `<div data-vkscope="${scope}">${r.html}</div>`;
   return r;
 }
 
-function imprimir(scope, pid) {
+function imprimir(scope, pid, tipo) {
   if (!ST.modelo) return;
   const cont = $('print');
   Object.keys(ST.charts).filter(k => k.startsWith('pr-')).forEach(destruir);
-  const r = construirInforme(scope, pid, 'pr');
+  const r = construirInforme(scope, pid, 'pr', tipo);
   cont.innerHTML = r.html;
   ST.cvEl = cont.querySelector('.informe');
   r.dibujar();
@@ -2305,19 +2477,23 @@ function finImpresion() {
 function vistaInforme() {
   if (!ALCANCES.find(x => x.id === ST.infScope)) ST.infScope = 'general';
   if (!PER_INF.find(x => x.id === ST.perInf)) ST.perInf = 'rango';
-  const r = construirInforme(ST.infScope, ST.perInf, 'pv');
+  const tipo = ST.infTipo === 'cmp' ? 'cmp' : 'per';
+  const cc = tipo === 'cmp' ? cfgCmp() : null;
+  const r = construirInforme(ST.infScope, ST.perInf, 'pv', tipo);
   app().innerHTML = `<section class="vista">
-    <div class="hero no-print"><div><div class="eyebrow">Reportes para producción</div><h1>Informes <span>imprimibles</span></h1><p class="sub">Elegí el alcance y el período; la vista previa es lo que sale impreso en A4.</p></div>
+    <div class="hero no-print"><div><div class="eyebrow">Reportes para producción</div><h1>Informes <span>imprimibles</span></h1><p class="sub">${tipo === 'cmp' ? 'Compará semanas, meses, trimestres o semestres entre sí; la vista previa es lo que sale impreso en A4.' : 'Elegí el alcance y el período; la vista previa es lo que sale impreso en A4.'}</p></div>
       <div class="hero-acc">${btnGlosario()}<button class="btn pri" id="btnImprimir">🖨️ Imprimir o guardar PDF</button></div></div>
-    <div class="inf-ctrl no-print"><div class="seg" id="segScope">${ALCANCES.map(x => `<button data-s="${x.id}" class="${x.id === ST.infScope ? 'on' : ''}"><span>${x.e}</span>${x.n}</button>`).join('')}</div>
-      <div class="seg" id="segInf">${PER_INF.map(x => `<button data-per="${x.id}" class="${x.id === ST.perInf ? 'on' : ''}"><span>${x.e}</span>${x.n}</button>`).join('')}</div></div>
-    ${ST.perInf === 'rango' ? controlRangoHtml() : ''}
+    <div class="inf-ctrl no-print"><div class="seg" id="segTipo"><button data-t="per" class="${tipo === 'per' ? 'on' : ''}"><span>📄</span>De un período</button><button data-t="cmp" class="${tipo === 'cmp' ? 'on' : ''}"><span>📊</span>Comparativo</button></div>
+      <div class="seg" id="segScope">${ALCANCES.map(x => `<button data-s="${x.id}" class="${x.id === ST.infScope ? 'on' : ''}"><span>${x.e}</span>${x.n}</button>`).join('')}</div>
+      ${tipo === 'per' ? `<div class="seg" id="segInf">${PER_INF.map(x => `<button data-per="${x.id}" class="${x.id === ST.perInf ? 'on' : ''}"><span>${x.e}</span>${x.n}</button>`).join('')}</div>` : ''}</div>
+    ${tipo === 'cmp' ? controlCmpHtml(cc.c, cc.lista) : (ST.perInf === 'rango' ? controlRangoHtml() : '')}
     <div id="inf">${r.html}</div></section>`;
+  $('segTipo').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.infTipo = b.dataset.t; vistaInforme(); }; });
   $('segScope').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.infScope = b.dataset.s; vistaInforme(); }; });
-  $('segInf').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.perInf = b.dataset.per; vistaInforme(); }; });
-  requestAnimationFrame(() => { moverPill($('segScope')); moverPill($('segInf')); });
-  $('btnImprimir').onclick = () => imprimir(ST.infScope, ST.perInf);
-  ligarRango(vistaInforme);
+  if ($('segInf')) $('segInf').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.perInf = b.dataset.per; vistaInforme(); }; });
+  requestAnimationFrame(() => { moverPill($('segTipo')); moverPill($('segScope')); if ($('segInf')) moverPill($('segInf')); });
+  $('btnImprimir').onclick = () => imprimir(ST.infScope, ST.perInf, tipo);
+  if (tipo === 'cmp') ligarCmp(cc.c); else ligarRango(vistaInforme);
   ST.cvEl = $('inf').querySelector('.informe');
   r.dibujar();
   ST.cvEl = null;

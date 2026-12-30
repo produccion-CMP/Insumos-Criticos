@@ -243,8 +243,40 @@ function construirModelo(D) {
       p.abierto = p.estado === 'Pendiente' || p.estado === 'Parcial';
       return p;
     });
+    const asig = {};
+    M[id].recepciones.forEach(r => { const k = r.hoja + ':' + r.fila; asig[k] = (asig[k] || 0) + (r.cant || 0); });
+    (M[id].movs || []).forEach(m => { m.asig = asig[m.hoja + ':' + m.fila] || 0; m.libre = m.cant > 0 ? Math.max(Math.round((m.cant - m.asig) * 1000) / 1000, 0) : 0; });
   });
   return M;
+}
+
+function repartoIngreso(pedidos, saldo, m, pedidoId, repartir) {
+  const pi = pedidos.find(p => p.id === pedidoId);
+  let resto = m.libre !== undefined ? m.libre : m.cant;
+  const partes = [];
+  if (!pi || !(resto > 0)) return { partes, resto };
+  const kp = claveProvCli(m.prov);
+  const tope = isoDn(dn(m.f) + 3);
+  const sig = repartir ? pedidos.filter(p => p !== pi && p.ins === pi.ins && p.abierto && (saldo[p.id] > 0) && p.f <= tope && (!kp || !p.prov || claveProvCli(p.prov) === kp)).sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : Number(a.numero) - Number(b.numero))) : [];
+  [pi].concat(sig).forEach(p => {
+    if (resto <= 0) return;
+    const q = Math.round(Math.min(resto, saldo[p.id]) * 1000) / 1000;
+    if (!(q > 0)) return;
+    partes.push({ p, q, completa: saldo[p.id] - q <= 0 });
+    saldo[p.id] -= q;
+    resto = Math.round((resto - q) * 1000) / 1000;
+  });
+  return { partes, resto };
+}
+
+function saldosPedidos(pedidos) {
+  const s = {};
+  pedidos.forEach(p => { s[p.id] = p.saldo === null ? Infinity : p.saldo; });
+  return s;
+}
+
+function claveProvCli(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 function consumoMedio(id, ins, hoy) {
@@ -536,7 +568,7 @@ function statsAbastecimiento(x) {
   con.forEach(p => { for (let i = 1; i < p.recs.length; i++) inter.push(dn(p.recs[i].f) - dn(p.recs[i - 1].f)); });
   const cerr = ps.filter(p => p.estado === 'Recibido' && p.cantBase);
   const ingTot = (x.movs || []).filter(m => (m.tipo === 'Ingreso' || m.tipo === 'Carga cisterna') && m.cant > 0);
-  const vinc = new Set((x.recepciones || []).map(r => r.hoja + ':' + r.fila));
+  const totIng = sumar(ingTot, 'cant');
   return {
     pedidos: ps.length, conRecepcion: con.length, abiertos: ps.filter(p => p.abierto).length,
     lt1: { n: lt1.length, media: media(lt1), sd: sd(lt1), mediana: percInterp(lt1, 0.5), p90: percInterp(lt1, 0.9), max: lt1.length ? Math.max.apply(null, lt1) : null },
@@ -546,7 +578,7 @@ function statsAbastecimiento(x) {
     intervalo: media(inter),
     cumplimiento: cerr.length ? 100 * sumar(cerr.map(p => Math.min(p.recibido / p.cantBase, 1.5))) / cerr.length : null,
     cantMedia: ps.filter(p => p.cantBase).length ? sumar(ps.filter(p => p.cantBase), 'cantBase') / ps.filter(p => p.cantBase).length : null,
-    vinculados: ingTot.length ? 100 * ingTot.filter(m => vinc.has(m.hoja + ':' + m.fila)).length / ingTot.length : null
+    vinculados: totIng ? 100 * sumar(ingTot.map(m => Math.min(m.asig || 0, m.cant))) / totIng : null
   };
 }
 
