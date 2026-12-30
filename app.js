@@ -9,6 +9,7 @@ const VISTAS = [
   { id: 'informe', e: '🖨️', n: 'Informes', der: true },
   { id: 'movimientos', e: '🧾', n: 'Movimientos', der: true },
   { id: 'inventario', e: '📋', n: 'Inventarios', der: true },
+  { id: 'control', e: '📝', n: 'Control físico', der: true },
   { id: 'admin', e: '⚙️', n: 'Administración', der: true }
 ];
 const ICO = {
@@ -132,7 +133,7 @@ function moverPill(cont) {
   pill.style.width = on.offsetWidth + 'px';
 }
 
-const visibleVista = x => x.id === 'informe' ? verInformes() : x.id === 'movimientos' ? verMovimientos() : x.id === 'inventario' ? verInventario() : true;
+const visibleVista = x => soloCarga() ? (x.id === 'control' || x.id === 'admin') : x.id === 'informe' ? verInformes() : x.id === 'movimientos' ? verMovimientos() : x.id === 'inventario' ? verInventario() : x.id === 'control' ? (permiso('controlCarga') && !verInventario()) : true;
 const vistasVisibles = () => VISTAS.filter(visibleVista);
 const bnavVisibles = () => BNAV.filter(visibleVista);
 
@@ -141,7 +142,7 @@ function pintarNav() {
   const VIS = vistasVisibles();
   const prev = $('nav').querySelector('.pill');
   const pl = prev ? prev.style.left : '', pw = prev ? prev.style.width : '';
-  $('nav').innerHTML = VIS.map((x, i) => (x.der && !VIS[i - 1].der ? '<span class="nav-sep"></span>' : '') + `<a href="#/${x.id}" class="${x.id === v ? 'on' : ''}${x.der ? ' der' : ''}">${INSUMOS[x.id] ? `<span class="nav-ic" style="--c2:var(--c-${x.id}-2)">${INSUMOS[x.id].ico}</span>` : ''}${x.n}</a>`).join('');
+  $('nav').innerHTML = VIS.map((x, i) => (x.der && (i === 0 || !VIS[i - 1].der) ? '<span class="nav-sep"></span>' : '') + `<a href="#/${x.id}" class="${x.id === v ? 'on' : ''}${x.der ? ' der' : ''}">${INSUMOS[x.id] ? `<span class="nav-ic" style="--c2:var(--c-${x.id}-2)">${INSUMOS[x.id].ico}</span>` : ''}${x.n}</a>`).join('');
   $('bnav').innerHTML = bnavVisibles().map(x => {
     const act = x.id === 'insumo' ? INSUMOS[v] : x.id === v;
     const href = x.id === 'insumo' ? '#/' + ST.insumo : '#/' + x.id;
@@ -396,7 +397,7 @@ function alertas() {
   ORDEN.forEach(id => {
     const x = M[id], I = INSUMOS[id];
     const pp0 = pedidosPendientes(x)[0];
-    const notaPed = pp0 ? ` Pedido Nº ${pp0.numero} cargado en Finnegans el ${fFecha(pp0.f).slice(0, 5)}${pp0.saldo !== null ? `, saldo ${fmt(pp0.saldo)} ${I.u}` : ', pendiente de recibir'}.` : '';
+    const notaPed = pp0 ? ` Pedido Nº ${pp0.numero} cargado en Finnegans el ${fFecha(pp0.f).slice(0, 5)}${pp0.saldo !== null ? `, saldo ${fmt(pp0.saldo)} ${I.u}` : ', pendiente de recibir'}.${pp0.novedades && pp0.novedades.length ? ` Última novedad (${pp0.novedades[0].ts.slice(8, 10)}/${pp0.novedades[0].ts.slice(5, 7)}): «${pp0.novedades[0].texto.slice(0, 80)}${pp0.novedades[0].texto.length > 80 ? '…' : ''}»` : ''}` : '';
     if (x.estado === 'bad') al.push(['bad', '🚨', `${I.nombre}: ${fmt(x.stock)} ${I.u}, por debajo del stock de seguridad (${fmt(x.ss)} ${I.u}). Cobertura de ${fmt(x.cobertura, 1)} días.${notaPed}`]);
     else if (x.estado === 'warn') {
       const pos = posicionInv(x);
@@ -1295,6 +1296,24 @@ function pintarMails() {
       <div class="est-grid"><label class="f">Hora<select id="mFiHora">${hs(c.finde.hora)}</select></label>
         <label class="f">Si ya avisó esa semana<select id="mFiRep"><option value="0" ${c.finde.repetir ? '' : 'selected'}>No repetir</option><option value="1" ${c.finde.repetir ? 'selected' : ''}>Volver a avisar cada día elegido</option></select></label>
         <label class="f full">Feriados sin compras (uno por línea, dd/mm/aaaa)<textarea id="mFer" rows="3" placeholder="25/12/2026">${(c.feriados || []).map(f => f.slice(8, 10) + '/' + f.slice(5, 7) + '/' + f.slice(0, 4)).join('\n')}</textarea></label></div></div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><div class="card-h"><div class="t"><h3>💬 Novedades de pedidos</h3><span class="sub">Cuando un insumo con pedido abierto se acerca al stock de seguridad, pide novedades por mail. La respuesta se carga en la app y se reenvía · último control: ${ult('novedades')}</span></div></div>
+        <label class="switch-fila"><input type="checkbox" id="mNvAct" ${c.novedades.activo ? 'checked' : ''}> Pedir novedades automáticamente</label>
+        <div class="dias-chk">${DS.map((n, i) => `<label><input type="checkbox" data-nvdia="${i}" ${c.novedades.dias.indexOf(i) >= 0 ? 'checked' : ''}> ${n.slice(0, 3)}</label>`).join('')}</div>
+        <div class="est-grid"><label class="f">Hora<select id="mNvHora">${hs(c.novedades.hora)}</select></label>
+          <label class="f">Avisar cuando falten (días al SS)<input type="number" id="mNvAnt" min="0" max="30" step="1" value="${c.novedades.anticipacion}"></label>
+          <label class="f">Volver a pedir cada (días)<input type="number" id="mNvRep" min="1" max="30" step="1" value="${c.novedades.repetir}"></label></div>
+        <div class="rol-chk"><b>Pedir novedades a:</b>${rolesLista().map(r => `<label><input type="checkbox" data-nvp="${esc(r.id)}" ${c.novedades.rolesPedir.indexOf(r.id) >= 0 ? 'checked' : ''}> ${esc(r.nombre)}</label>`).join('')}</div>
+        <div class="rol-chk"><b>Avisar las respuestas a:</b>${rolesLista().map(r => `<label><input type="checkbox" data-nva="${esc(r.id)}" ${c.novedades.rolesAvisar.indexOf(r.id) >= 0 ? 'checked' : ''}> ${esc(r.nombre)}</label>`).join('')}</div>
+        <p class="nota">Se usa el correo cargado en cada usuario (Administración › Usuarios o Mi cuenta).</p></div>
+      <div class="card"><div class="card-h"><div class="t"><h3>📝 Recordatorio de control físico</h3><span class="sub">Avisa por mail qué insumos contar los días elegidos. Si el control ya se cargó ese día, no lo pide · último envío: ${ult('control')}</span></div></div>
+        <label class="switch-fila"><input type="checkbox" id="mCtAct" ${c.control.activo ? 'checked' : ''}> Enviar recordatorio</label>
+        <div class="dias-chk">${DS.map((n, i) => `<label><input type="checkbox" data-ctdia="${i}" ${c.control.dias.indexOf(i) >= 0 ? 'checked' : ''}> ${n.slice(0, 3)}</label>`).join('')}</div>
+        <div class="est-grid"><label class="f">Hora<select id="mCtHora">${hs(c.control.hora)}</select></label></div>
+        <div class="rol-chk"><b>Insumos a contar:</b>${['tarimas', 'stretch', 'cal'].map(i => `<label><input type="checkbox" data-ctins="${i}" ${c.control.insumos.indexOf(i) >= 0 ? 'checked' : ''}> ${INSUMOS[i].nombre}</label>`).join('')}</div>
+        <div class="rol-chk"><b>Enviar a:</b>${rolesLista().map(r => `<label><input type="checkbox" data-ctrol="${esc(r.id)}" ${c.control.roles.indexOf(r.id) >= 0 ? 'checked' : ''}> ${esc(r.nombre)}</label>`).join('')}</div>
+        <p class="nota">El rol «Responsable de Insumos» solo ve la pantalla de carga: sin stock, gráficos ni comparaciones.</p></div>
+    </div>
     <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>👥 Destinatarios</h3><span class="sub">Marcá de qué insumos y qué mails recibe cada persona. Solo verá los insumos tildados.</span></div><button class="btn" id="mAgregar" type="button">➕ Agregar</button></div>
       <div class="tw"><table class="tabla-mails"><thead><tr><th>Nombre</th><th>Correo</th><th>Insumos</th><th class="c">Semanal</th><th class="c">Alerta PP</th><th class="c">Alerta SS</th><th class="c">Previa finde</th><th class="c">Activo</th><th></th></tr></thead>
       <tbody id="mDest">${c.destinatarios.map(fila).join('') || ''}</tbody></table></div>
@@ -1302,12 +1321,15 @@ function pintarMails() {
       <label class="f" style="margin-top:12px">Enlace de la aplicación (botón «Abrir la aplicación» del mail)<input id="mUrl" type="url" value="${esc(c.urlApp)}" placeholder="https://…"></label>
       <div class="acciones"><button class="btn pri" id="mGuardar" type="button">💾 Guardar configuración</button></div></div>
     <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>🧪 Enviar prueba</h3><span class="sub">Envía ahora un ejemplo con los datos actuales. Mails disponibles hoy: ${info.cuota === null ? '—' : fmt(info.cuota)}${info.activador ? '' : ' · ⚠️ activador horario no instalado: ejecutá «instalar» en Apps Script'}</span></div></div>
-      <div class="est-grid"><label class="f">Tipo<select id="mPTipo"><option value="semanal">Resumen semanal</option><option value="pp">Alerta punto de pedido</option><option value="ss">Alerta stock de seguridad</option><option value="finde">Alerta previa al fin de semana</option></select></label>
+      <div class="est-grid"><label class="f">Tipo<select id="mPTipo"><option value="semanal">Resumen semanal</option><option value="pp">Alerta punto de pedido</option><option value="ss">Alerta stock de seguridad</option><option value="finde">Alerta previa al fin de semana</option><option value="novedad">Pedido de novedades</option><option value="control">Recordatorio de control físico</option></select></label>
       <label class="f">Enviar a<input id="mPMail" type="email" placeholder="correo@empresa.com" value="${esc((c.destinatarios[0] || {}).email || '')}"></label></div>
       <div class="acciones"><button class="btn" id="mProbar" type="button">📨 Enviar prueba</button></div></div>`;
+  const chk = at => Array.from($('adm').querySelectorAll(`[${at}]:checked`)).map(i => i.getAttribute(at));
   const leer = () => ({
     urlApp: $('mUrl').value.trim(),
     semanal: { activo: $('mSemAct').checked, dia: +$('mSemDia').value, hora: +$('mSemHora').value },
+    novedades: { activo: $('mNvAct').checked, dias: chk('data-nvdia').map(Number), hora: +$('mNvHora').value, anticipacion: +$('mNvAnt').value || 0, repetir: +$('mNvRep').value || 2, rolesPedir: chk('data-nvp'), rolesAvisar: chk('data-nva') },
+    control: { activo: $('mCtAct').checked, dias: chk('data-ctdia').map(Number), hora: +$('mCtHora').value, insumos: chk('data-ctins'), roles: chk('data-ctrol') },
     finde: { activo: $('mFiAct').checked, dias: Array.from($('adm').querySelectorAll('[data-fdia]:checked')).map(i => +i.dataset.fdia), hora: +$('mFiHora').value, repetir: $('mFiRep').value === '1' },
     feriados: $('mFer').value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).map(s => { const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s; }),
     alertas: { activo: $('mAlAct').checked, dias: Array.from($('adm').querySelectorAll('[data-dia]:checked')).map(i => +i.dataset.dia), hora: +$('mAlHora').value, repetir: +$('mAlRep').value || 0, horizonte: +$('mAlHor').value || 0 },
@@ -1499,6 +1521,49 @@ function vistaInventario() {
   };
 }
 
+function vistaControlCarga() {
+  const ag = LS.get('ic_agenda', null) || { dias: [], insumos: INS_INV };
+  const hoyD = diaSem(hoyLocal());
+  const tocaHoy = ag.activo && ag.dias.indexOf(hoyD) >= 0 ? ag.insumos : [];
+  const DS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const id = INS_INV.indexOf(ST.ccIns) >= 0 ? ST.ccIns : (tocaHoy[0] || 'tarimas');
+  ST.ccIns = id;
+  const I = INSUMOS[id];
+  const s = sesion() || {};
+  app().innerHTML = `<section class="vista">
+    <div class="hero"><div><div class="eyebrow">${esc(s.nombre || '')}</div><h1>Control <span>físico</span></h1><p class="sub">Cargá el conteo de lo que hay en el depósito. Indicá la hora real del conteo.</p></div></div>
+    ${ag.activo && ag.dias.length ? `<div class="card cc-agenda"><b>📅 Días de control:</b> ${ag.dias.map(d => DS[d]).join(', ')} · <b>Insumos:</b> ${ag.insumos.map(i => INSUMOS[i].nombre).join(', ')}${tocaHoy.length ? ` <span class="tag t-warn">Hoy toca: ${tocaHoy.map(i => INSUMOS[i].nombre).join(', ')}</span>` : ''}</div>` : ''}
+    <div class="card cc-card" style="--c:var(--c-${id});--c2:var(--c-${id}-2)">
+      <div class="seg" id="segCC">${INS_INV.map(i => `<button data-ins="${i}" class="${i === id ? 'on' : ''}"><span>${INSUMOS[i].ico}</span>${INSUMOS[i].nombre}${tocaHoy.indexOf(i) >= 0 ? ' •' : ''}</button>`).join('')}</div>
+      <form class="form" id="formCC" autocomplete="off" style="margin-top:16px">
+        <label class="f">Fecha<input type="date" id="ccFecha" value="${hoyLocal()}" max="${hoyLocal()}" required></label>
+        <label class="f">Hora del conteo<input type="time" id="ccHora" value="${ahoraHHMM()}" required></label>
+        <label class="f">${id === 'stretch' ? 'Cantidad contada' : 'Cantidad contada [' + I.u + ']'}${id === 'stretch' ? '<span class="ui-inline"><input type="number" id="ccCant" min="0" step="any" required inputmode="decimal"><select id="ccUni"><option value="bob">bobinas</option><option value="kg">kg</option></select></span>' : '<input type="number" id="ccCant" min="0" step="any" required inputmode="decimal">'}</label>
+        <label class="f">Consumo del turno en curso (si lo sabés)<input type="number" id="ccTurno" min="0" step="any" inputmode="decimal"></label>
+        <label class="chk full"><input type="checkbox" id="ccIng"> Los ingresos de ese día ya estaban en el depósito al contar</label>
+        <label class="f full">Observación<input id="ccObs" maxlength="300" placeholder="Opcional: dónde contaste, faltantes, roturas…"></label>
+        <div class="full acciones" style="margin-top:0"><button class="btn pri" type="submit">💾 Guardar conteo</button></div>
+      </form>
+      <div id="ccOk"></div>
+    </div>
+  </section>`;
+  $('segCC').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.ccIns = b.dataset.ins; vistaControlCarga(); }; });
+  requestAnimationFrame(() => moverPill($('segCC')));
+  $('formCC').onsubmit = async ev => {
+    ev.preventDefault();
+    const b = ev.submitter || ev.target.querySelector('button[type=submit]');
+    const uni = id === 'stretch' ? $('ccUni').value : (id === 'cal' ? 'bolsas' : 'u');
+    b.disabled = true;
+    guardando(true, 'Guardando conteo…');
+    try {
+      const msg = await apiPost({ accion: 'controlInv', insumo: id, fecha: $('ccFecha').value, hora: $('ccHora').value, cantidad: $('ccCant').value, unidad: uni, consTurno: $('ccTurno').value, ingInc: $('ccIng').checked, resp: s.nombre || '', obs: $('ccObs').value });
+      toast(msg, 'ok');
+      $('ccOk').innerHTML = `<div class="cc-ok">✅ ${esc(msg)}</div>`;
+      $('ccCant').value = ''; $('ccTurno').value = ''; $('ccObs').value = '';
+    } catch (err) { toast(err.message, 'bad'); } finally { guardando(false); b.disabled = false; }
+  };
+}
+
 function vistaPedidos() {
   const M = ST.modelo;
   const todos = ORDEN.flatMap(id => (M[id].pedidos || []).map(p => Object.assign({ ins: id }, p))).sort((a, b) => (a.f < b.f ? 1 : a.f > b.f ? -1 : (a.registrado < b.registrado ? 1 : -1)));
@@ -1534,8 +1599,8 @@ function vistaPedidos() {
   <div class="card" style="margin-top:14px"><div class="card-h"><div class="t"><h3>📦 Pedidos</h3><span class="sub">${todos.filter(p => p.abierto).length} abiertos · las recepciones se asignan al pedido abierto más antiguo, salvo que elijas otro</span></div>
     <div class="seg" id="segPed">${[['abiertos', 'Abiertos'], ['Recibido', 'Recibidos'], ['Anulado', 'Anulados'], ['todos', 'Todos']].map(([k, n]) => `<button data-f="${k}" class="${k === fl ? 'on' : ''}">${n}</button>`).join('')}</div></div>
     <div class="tw"><table><thead><tr><th>Nº</th><th>Insumo</th><th>Carga Finnegans</th><th>Mes</th><th>Recibido</th><th class="n">Entregas</th><th class="n">LT 1ª [d]</th><th>Estado</th><th></th></tr></thead><tbody>
-    ${l.length ? l.slice(0, 80).map(p => `<tr><td><b>${esc(p.numero)}</b>${p.prov ? `<br><small class="muted">${esc(p.prov)}</small>` : ''}</td><td>${INSUMOS[p.ins].nombre}</td><td>${fFecha(p.f)}<br><small class="muted">hace ${fmt(dn(M.hoy) - dn(p.f))} días${p.entrega ? ' · esperado ' + fFecha(p.entrega).slice(0, 5) : ''}</small></td><td>${p.periodo ? fMes(p.periodo) : '—'}</td><td style="min-width:150px">${avance(p)}</td><td class="n">${p.recs.length ? `<button class="btn sm" data-det="${esc(p.id)}" type="button">${fmt(p.recs.length)}</button>` : '0'}</td><td class="n">${p.ltPrimera === null ? '—' : fmt(p.ltPrimera)}</td><td>${tag(p.estado)}${p.fEstado && !p.abierto ? `<br><small class="muted">${fFecha(p.fEstado)}</small>` : ''}</td>
-      <td class="n ped-acc">${p.abierto ? `${puedeRegistrar() ? `<button class="btn sm pri" data-rec="${esc(p.id)}" type="button" title="Registrar un ingreso asignado a este pedido">📥 Recepción</button>` : ''}<button class="btn sm" data-vinc="${esc(p.id)}" type="button" title="Asignar un ingreso ya cargado">🔗 Vincular</button><button class="btn sm" data-pe="${esc(p.id)}" data-e="Recibido" type="button" title="Cerrar el pedido aunque quede saldo">✔ Cerrar</button><button class="btn sm dan" data-pe="${esc(p.id)}" data-e="Anulado" type="button" aria-label="Anular">✕</button>` : `<button class="btn sm" data-pe="${esc(p.id)}" data-e="Pendiente" type="button">Reabrir</button>`}</td></tr>`).join('') : '<tr><td colspan="9"><div class="empty">Sin pedidos en esta vista</div></td></tr>'}
+    ${l.length ? l.slice(0, 80).map(p => `<tr><td><b>${esc(p.numero)}</b>${p.prov ? `<br><small class="muted">${esc(p.prov)}</small>` : ''}</td><td>${INSUMOS[p.ins].nombre}</td><td>${fFecha(p.f)}<br><small class="muted">hace ${fmt(dn(M.hoy) - dn(p.f))} días${p.entrega ? ' · esperado ' + fFecha(p.entrega).slice(0, 5) : ''}</small></td><td>${p.periodo ? fMes(p.periodo) : '—'}</td><td style="min-width:150px">${avance(p)}</td><td class="n">${p.recs.length ? `<button class="btn sm" data-det="${esc(p.id)}" type="button">${fmt(p.recs.length)}</button>` : '0'}</td><td class="n">${p.ltPrimera === null ? '—' : fmt(p.ltPrimera)}</td><td>${tag(p.estado)}${p.fEstado && !p.abierto ? `<br><small class="muted">${fFecha(p.fEstado)}</small>` : ''}${p.novedades.length ? `<br><small class="muted" title="${esc(p.novedades[0].texto)}">💬 ${esc(p.novedades[0].texto.slice(0, 40))}${p.novedades[0].texto.length > 40 ? '…' : ''}</small>` : ''}</td>
+      <td class="n ped-acc">${p.abierto ? `${puedeRegistrar() ? `<button class="btn sm pri" data-rec="${esc(p.id)}" type="button" title="Registrar un ingreso asignado a este pedido">📥 Recepción</button>` : ''}<button class="btn sm" data-vinc="${esc(p.id)}" type="button" title="Asignar un ingreso ya cargado">🔗 Vincular</button><button class="btn sm" data-nov="${esc(p.id)}" type="button" title="Informar o ver novedades del pedido">💬 Novedad${p.novedades.length ? ' (' + p.novedades.length + ')' : ''}</button><button class="btn sm" data-pe="${esc(p.id)}" data-e="Recibido" type="button" title="Cerrar el pedido aunque quede saldo">✔ Cerrar</button><button class="btn sm dan" data-pe="${esc(p.id)}" data-e="Anulado" type="button" aria-label="Anular">✕</button>` : `<button class="btn sm" data-pe="${esc(p.id)}" data-e="Pendiente" type="button">Reabrir</button>`}</td></tr>`).join('') : '<tr><td colspan="9"><div class="empty">Sin pedidos en esta vista</div></td></tr>'}
     </tbody></table></div></div>`;
   $('pIns').onchange = ev => { ST.pedIns = ev.target.value; vistaPedidos(); };
   $('segPed').querySelectorAll('button').forEach(b => { b.onclick = () => { ST.pedFiltro = b.dataset.f; vistaPedidos(); }; });
@@ -1575,6 +1640,18 @@ function vistaPedidos() {
       document.querySelectorAll('[data-desv]').forEach(x => { x.onclick = () => { if (confirm('¿Desvincular esta recepción del pedido?')) post({ accion: 'anularRecepcion', id: x.dataset.desv }, 'Desvinculando…'); }; });
     };
   });
+  const abrirNovedad = pid => {
+    const p = todos.find(z => z.id === pid);
+    if (!p) { toast('No se encontró el pedido', 'warn'); return; }
+    const I = INSUMOS[p.ins], x = M[p.ins];
+    verTodos(`💬 Novedades del pedido Nº ${p.numero} · ${I.nombre}`, `<div class="aj-res"><div><span>Cargado</span><b>${fFecha(p.f)}</b></div><div><span>Recibido</span><b>${p.cantBase ? fmt(p.recibido) + ' / ' + fmt(p.cantBase) : fmt(p.recibido)}</b></div><div><span>Saldo</span><b>${p.saldo === null ? '—' : fmt(p.saldo) + ' ' + I.u}</b></div><div><span>Stock hoy</span><b>${fmt(x.stock)} ${I.u}</b></div><div><span>Entrega esperada</span><b>${p.entrega ? fFecha(p.entrega) : '—'}</b></div></div>
+      ${permiso('pedidos') && p.abierto ? `<form class="form" id="formNov" autocomplete="off"><label class="f full">Novedad<textarea id="nTexto" rows="3" maxlength="1000" required placeholder="Ej.: el proveedor confirma entrega de 1.400 el jueves; demora por transporte…"></textarea></label><label class="f">Nueva entrega estimada (opcional)<input type="date" id="nEnt" value="${p.entrega || ''}"></label><div class="acciones" style="margin:0;align-self:end"><button class="btn pri" type="submit">📨 Guardar y avisar</button></div></form><p class="nota">Se guarda en la app y se envía por mail a los roles configurados en Mails.</p>` : ''}
+      <h4 style="margin:14px 0 6px">Historial</h4>${p.novedades.length ? `<div class="mov-lista">${p.novedades.map(n => `<div class="mov"><span class="e">💬</span><div class="t"><b>${esc(n.nombre || n.usuario)}</b><div class="sub">${esc(n.ts.replace('T', ' '))}${n.entrega ? ' · entrega estimada ' + fFecha(n.entrega) : ''}</div><p style="margin:6px 0 0;white-space:pre-wrap">${esc(n.texto)}</p></div></div>`).join('')}</div>` : '<div class="empty">Todavía no hay novedades</div>'}`);
+    const f = $('formNov');
+    if (f) f.onsubmit = e => { e.preventDefault(); post({ accion: 'novedadPedido', pedidoId: p.id, texto: $('nTexto').value, entrega: $('nEnt').value }, 'Guardando y avisando…'); };
+  };
+  $('adm').querySelectorAll('[data-nov]').forEach(b => { b.onclick = () => abrirNovedad(b.dataset.nov); });
+  if (ST.novPend) { const pid = ST.novPend; ST.novPend = null; setTimeout(() => abrirNovedad(pid), 50); }
   $('adm').querySelectorAll('[data-vinc]').forEach(b => {
     b.onclick = () => {
       const p = todos.find(z => z.id === b.dataset.vinc), x = M[p.ins];
@@ -1665,6 +1742,12 @@ function vistaConexion() {
     $('btnCopiarCfg').onclick = () => { navigator.clipboard.writeText($('cfgSnip').textContent).then(() => toast('Copiado', 'ok'), () => toast('No se pudo copiar', 'bad')); };
   }
   $('btnSalir2').onclick = salir;
+  $('formMail').onsubmit = async e => {
+    e.preventDefault();
+    guardando(true, 'Guardando correo…');
+    try { toast(await apiPost({ accion: 'miEmail', email: $('mMiMail').value.trim() }), 'ok'); const ss = sesion(); ss.email = $('mMiMail').value.trim().toLowerCase(); LS.set('ic_ses', ss); }
+    catch (err) { toast(err.message, 'bad'); } finally { guardando(false); }
+  };
 }
 
 function vistaLogin() {
@@ -1768,7 +1851,7 @@ async function vistaUsuarios() {
 function pintarUsuarios() {
   const yo = sesion().usuario;
   $('listaU').innerHTML = `<div class="tabla-wrap"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Ver inventarios</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody>${ST.usuarios.map((u, i) => `<tr class="${u.activo ? '' : 'inactivo'}">
-      <td><b>${esc(u.nombre || u.usuario)}</b><br><small class="muted">${esc(u.usuario)}${u.usuario === yo ? ' · vos' : ''}</small></td>
+      <td><b>${esc(u.nombre || u.usuario)}</b><br><small class="muted">${esc(u.usuario)}${u.usuario === yo ? ' · vos' : ''}${u.email ? ' · ✉️ ' + esc(u.email) : ' · <span title="Sin correo: no recibe avisos">sin correo</span>'}</small></td>
       <td><span class="tag ${u.rol === 'admin' ? 't-acc' : 't-info'}">${u.rol === 'admin' ? '🛡️ ' : ''}${esc(rolNombre(u.rol))}</span></td>
       <td>${rolTieneInv(u.rol) ? '<span class="muted">Por su rol</span>' : `<label class="switch"><input type="checkbox" data-inv="${i}" ${u.verInvPropio || u.verInventario ? 'checked' : ''}><span></span></label>`}</td>
       <td>${u.activo ? '🟢 Activo' : '⚪ Inactivo'}</td>
@@ -1796,6 +1879,7 @@ function formUsuario(u) {
     <form class="form" id="formU" autocomplete="off">
       <label class="f">Usuario<input id="uId" type="text" maxlength="40" required autocapitalize="none" spellcheck="false" placeholder="ej. jperez" value="${esc(u.usuario)}" ${nuevo ? '' : 'readonly'}></label>
       <label class="f">Nombre y apellido<input id="uNom" type="text" maxlength="60" required value="${esc(u.nombre || '')}"></label>
+      <label class="f">Correo (para avisos)<input id="uMail" type="email" maxlength="80" placeholder="nombre@empresa.com" value="${esc(u.email || '')}"></label>
       <label class="f">Rol<select id="uRol">${rolesLista().map(r => `<option value="${esc(r.id)}" ${u.rol === r.id ? 'selected' : ''}>${r.id === 'admin' ? '🛡️ ' : ''}${esc(r.nombre)}</option>`).join('')}</select></label>
       <label class="f">${nuevo ? 'Clave inicial' : 'Nueva clave'}<input id="uClave" type="password" minlength="6" ${nuevo ? 'required' : ''} autocomplete="new-password" placeholder="Mínimo 6 caracteres"></label>
       <label class="chk full"><input type="checkbox" id="uInv" ${u.verInvPropio || u.verInventario ? 'checked' : ''}> <span>📋 Puede ver inventarios físicos vs. sistema (además de lo que permita su rol)</span></label>
@@ -1809,7 +1893,7 @@ function formUsuario(u) {
     e.preventDefault();
     guardando(true, 'Guardando usuario…');
     try {
-      const msg = await apiPost({ accion: 'guardarUsuario', usuarioId: $('uId').value.trim().toLowerCase(), nombre: $('uNom').value.trim(), rol: $('uRol').value, verInventario: rolTieneInv($('uRol').value) ? false : $('uInv').checked, activo: $('uAct').checked, clave: $('uClave').value || undefined });
+      const msg = await apiPost({ accion: 'guardarUsuario', usuarioId: $('uId').value.trim().toLowerCase(), nombre: $('uNom').value.trim(), email: $('uMail').value.trim(), rol: $('uRol').value, verInventario: rolTieneInv($('uRol').value) ? false : $('uInv').checked, activo: $('uAct').checked, clave: $('uClave').value || undefined });
       toast(msg, 'ok');
       vistaUsuarios();
     } catch (err) { toast(err.message, 'bad'); } finally { guardando(false); }
@@ -1820,11 +1904,18 @@ function vistaCuenta() {
   const s = sesion();
   $('adm').innerHTML = `<div class="grid g2"><div class="card"><div class="card-h"><div class="t"><h3>👤 Mi sesión</h3><span class="sub">Vence a las ${new Date(s.vence).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })}.</span></div></div>
       <dl class="datos-u"><dt>Usuario</dt><dd>${esc(s.usuario)}</dd><dt>Nombre</dt><dd>${esc(s.nombre || '—')}</dd><dt>Rol</dt><dd>${esc(rolNombre(s.rol))}</dd><dt>Inventarios</dt><dd>${s.verInventario ? '📋 Autorizado' : '🚫 Sin autorización'}</dd></dl>
+      <form class="form" id="formMail" autocomplete="off" style="margin:12px 0"><label class="f full">Correo para recibir avisos<input id="mMiMail" type="email" maxlength="80" placeholder="nombre@empresa.com" value="${esc(s.email || '')}"></label><div class="full acciones" style="margin-top:0"><button class="btn" type="submit">✉️ Guardar correo</button></div></form>
       <button class="btn dan" id="btnSalir2">🚪 Cerrar sesión</button></div>
     <div class="card"><div class="card-h"><div class="t"><h3>🔑 Cambiar clave</h3><span class="sub">Mínimo 6 caracteres.</span></div></div>
       <form class="form" id="formClave" autocomplete="off"><label class="f full">Clave actual<input id="cAct" type="password" required autocomplete="current-password"></label><label class="f">Nueva clave<input id="cNue" type="password" minlength="6" required autocomplete="new-password"></label><label class="f">Repetir nueva clave<input id="cRep" type="password" minlength="6" required autocomplete="new-password"></label>
       <div class="full acciones" style="margin-top:0"><button class="btn pri" type="submit">💾 Cambiar clave</button></div></form></div></div>`;
   $('btnSalir2').onclick = salir;
+  $('formMail').onsubmit = async e => {
+    e.preventDefault();
+    guardando(true, 'Guardando correo…');
+    try { toast(await apiPost({ accion: 'miEmail', email: $('mMiMail').value.trim() }), 'ok'); const ss = sesion(); ss.email = $('mMiMail').value.trim().toLowerCase(); LS.set('ic_ses', ss); }
+    catch (err) { toast(err.message, 'bad'); } finally { guardando(false); }
+  };
   $('formClave').onsubmit = async e => {
     e.preventDefault();
     if ($('cNue').value !== $('cRep').value) { $('cRep').classList.add('inv'); toast('Las claves nuevas no coinciden', 'bad'); return; }
@@ -2105,13 +2196,16 @@ function vistaSinDatos() {
 function vistaRestringida(v) {
   app().innerHTML = `<section class="vista login-wrap"><div class="card login">
     <span class="logo-tile"><img src="img/logo-cmp.png" alt=""></span>
-    <div class="eyebrow">Acceso con usuario</div><h2>${ICO.candado} ${{ informe: 'Informes', movimientos: 'Movimientos', inventario: 'Inventarios' }[v] || 'Sección restringida'}</h2>
+    <div class="eyebrow">Acceso con usuario</div><h2>${ICO.candado} ${{ informe: 'Informes', movimientos: 'Movimientos', inventario: 'Inventarios', control: 'Control físico' }[v] || 'Sección restringida'}</h2>
     <p class="sub">${sesion() ? 'Tu usuario no tiene permiso para esta sección. Pedíselo al administrador.' : 'Esta sección necesita un usuario con permiso. Ingresá para verla.'}</p>
     <a class="btn pri" href="#/admin">Ingresar</a></div></section>`;
 }
 
 function leerRuta() {
   const h = location.hash.replace(/^#\/?/, '') || 'resumen';
+  const mN = h.match(/^novedad\/(.+)$/);
+  if (mN) { ST.novPend = decodeURIComponent(mN[1]); ST.admSec = 'pedidos'; history.replaceState(null, '', '#/admin'); return 'admin'; }
+  if (soloCarga() && h !== 'control' && h !== 'admin') { history.replaceState(null, '', '#/control'); return 'control'; }
   return VISTAS.find(v => v.id === h) ? h : 'resumen';
 }
 
@@ -2128,6 +2222,7 @@ function render() {
   else if (v === 'informe') vistaInforme();
   else if (v === 'movimientos') vistaMovimientos();
   else if (v === 'inventario') { if (verInventario()) vistaInventario(); else vistaRestringida(v); }
+  else if (v === 'control') { if (permiso('controlCarga') || verInventario()) vistaControlCarga(); else vistaRestringida(v); }
   else if (v === 'admin') vistaAdmin();
 }
 

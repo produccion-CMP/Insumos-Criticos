@@ -862,10 +862,15 @@ body.modo-ayuda .ins-card { transform: none !important; }
 @media print { .btn-ayuda-flot { display: none !important; } }
 
 /* Ver todos y ajustes */
-#dlgDetalle { width: min(980px, 95vw); max-height: 86vh; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--text); padding: 0; box-shadow: var(--shadow-hi); }
+#dlgDetalle { width: min(1100px, 96vw); max-width: none; text-align: left; max-height: 88vh; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--text); padding: 0; box-shadow: var(--shadow-hi); }
 #dlgDetalle::backdrop { background: rgba(0, 0, 0, .35); backdrop-filter: blur(3px); }
 #dlgDetalle .glos-cab h3 { display: flex; align-items: center; gap: 8px; }
-#detCuerpo { padding: 12px 18px 20px; max-height: calc(86vh - 64px); overflow: auto; }
+#detCuerpo { padding: 12px 18px 20px; max-height: calc(88vh - 64px); overflow: auto; }
+#detCuerpo .tw { max-height: none; overflow-x: auto; }
+#detCuerpo table { width: 100%; }
+#detCuerpo td, #detCuerpo th { white-space: nowrap; }
+#detCuerpo .form { text-align: left; }
+@media (max-width: 640px) { #dlgDetalle { width: 100vw; max-height: 94vh; border-radius: 16px 16px 0 0; margin-bottom: 0; } #detCuerpo { max-height: calc(94vh - 64px); padding: 10px 10px 16px; } }
 #detCuerpo .tw.max { max-height: none; }
 .pie-card { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
 .ver-todos { color: var(--accent); }
@@ -972,3 +977,10 @@ label.chk input { width: auto; margin-top: 2px; }
 
 .lt-obs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); font-size: .82rem; }
 .lt-obs span { flex: 1; min-width: 200px; }
+
+.rol-chk { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 0; font-size: .84rem; font-weight: 600; align-items: center; }
+.rol-chk b { width: 100%; font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.rol-chk input { width: auto; }
+.cc-agenda { padding: 12px 16px; font-size: .9rem; margin-bottom: 14px; }
+.cc-card { max-width: 760px; }
+.cc-ok { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ok) 14%, transparent); font-weight: 700; }

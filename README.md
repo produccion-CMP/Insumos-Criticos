@@ -190,3 +190,12 @@ En Administración › Reposición, por insumo: consumo medio, σ diaria, lead t
   - Un ingreso de enero puede asignarse a un pedido de diciembre y al revés.
 - **Posición de inventario** = stock + saldo de pedidos abiertos. «Pedir» (Reposición, alerta PP por mail, alertas de Inicio) compara la posición con el punto de pedido: si el saldo cubre, no pide de nuevo. La alerta de stock de seguridad sigue usando el stock físico. La alerta previa al fin de semana con pedido abierto sugiere coordinar una entrega.
 - **Desempeño de abastecimiento** (Administración › Pedidos): lead time a la 1ª entrega (media, σ, P90, máximo), lead time completo, entregas por pedido, tamaño medio de entrega, días entre entregas y % de ingresos vinculados. En Reposición, «Usar observado» carga el lead time medido (normal = media, máximo = P90).
+
+## v17 · Novedades de pedidos, Responsable de Insumos y correos de usuarios
+
+- Cuadro emergente («Ver todos», «Vincular», novedades): hasta 1100 px de ancho, con desplazamiento interno; en el celular ocupa toda la pantalla.
+- **Correo por usuario**: columna J «Email» en UsuariosApp, editable en Usuarios y en Mi cuenta.
+- **Novedades de pedidos**: si un insumo con pedido abierto llega a N días del stock de seguridad, se envía un mail a los roles elegidos (por defecto Responsable de Compras) con el botón «Responder en la app» (`#/novedad/<id>`). La respuesta (texto y nueva entrega estimada opcional) se guarda en la hoja **NovedadesPedidos** y se reenvía a los roles elegidos (admin, supervisor, operador u otros). No se vuelve a pedir si hubo una novedad en los últimos N días. Se ve en Pedidos (💬 Novedad) y en las alertas de Inicio.
+- **Rol «Responsable de Insumos»** (permiso nuevo «Solo cargar control físico»): solo ve la pantalla **Control físico** (sin stock, gráficos ni comparaciones) y Mi cuenta. El servidor no le devuelve inventarios ni el sistema estimado.
+- **Recordatorio de control físico**: mail los días y la hora elegidos, con los insumos a contar y los roles destinatarios. Omite los insumos ya contados ese día. La pantalla de carga muestra los días de control y «Hoy toca».
+- Mails › Enviar prueba: suma «Pedido de novedades» y «Recordatorio de control físico».

@@ -52,6 +52,7 @@ async function apiGet(fresco) {
   if (j.usuarios) { LS.set('ic_usrs', j.usuarios); ST.usrsFrescos = true; }
   if (j.roles) LS.set('ic_roles', j.roles);
   if (j.feriados) LS.set('ic_feriados', j.feriados);
+  if (j.agendaControl) LS.set('ic_agenda', j.agendaControl);
   if (j.ui) { LS.set('ic_ui', j.ui); aplicarUi(); }
   if (ses) {
     if (!j.perfil) { LS.set('ic_ses', null); if (window.onSesionVencida) window.onSesionVencida(); }
@@ -64,9 +65,9 @@ function sesion() {
   const s = LS.get('ic_ses', null);
   return s && s.token && s.vence > Date.now() ? s : null;
 }
-const ROL_TXT = { admin: 'Administrador', operador: 'Operador', compras: 'Responsable de Compras', supervisor: 'Supervisor' };
-const PERM_DEF = { operador: { registrar: true, informes: true, movimientos: true }, compras: { inventario: true, pedidos: true, informes: true, movimientos: true }, supervisor: { informes: true, movimientos: true, avisar: true } };
-const PERM_TXT = { registrar: ['Registrar movimientos', 'Cargar ingresos, envíos, consumos, descartes, controles 6:00 y gasoil'], inventario: ['Inventarios y controles', 'Ver y cargar controles físicos y su comparación con el sistema'], pedidos: ['Pedidos Finnegans', 'Registrar el día y el número de pedido cargado en Finnegans y marcarlo como recibido'], informes: ['Informes', 'Ver, imprimir y descargar informes'], movimientos: ['Movimientos', 'Ver el listado de movimientos'], avisar: ['Avisos al administrador', 'Enviar observaciones o problemas que solo ve el administrador'] };
+const ROL_TXT = { admin: 'Administrador', operador: 'Operador', compras: 'Responsable de Compras', supervisor: 'Supervisor', resp_insumos: 'Responsable de Insumos' };
+const PERM_DEF = { operador: { registrar: true, informes: true, movimientos: true }, compras: { inventario: true, pedidos: true, informes: true, movimientos: true }, supervisor: { informes: true, movimientos: true, avisar: true }, resp_insumos: { controlCarga: true } };
+const PERM_TXT = { registrar: ['Registrar movimientos', 'Cargar ingresos, envíos, consumos, descartes, controles 6:00 y gasoil'], inventario: ['Inventarios y controles', 'Ver y cargar controles físicos y su comparación con el sistema'], controlCarga: ['Solo cargar control físico', 'Cargar conteos físicos sin ver stock, gráficos ni comparaciones'], pedidos: ['Pedidos Finnegans', 'Registrar el día y el número de pedido cargado en Finnegans y marcarlo como recibido'], informes: ['Informes', 'Ver, imprimir y descargar informes'], movimientos: ['Movimientos', 'Ver el listado de movimientos'], avisar: ['Avisos al administrador', 'Enviar observaciones o problemas que solo ve el administrador'] };
 const rolesLista = () => LS.get('ic_roles', null) || [{ id: 'admin', nombre: 'Administrador', fijo: true, permisos: {} }].concat(Object.keys(PERM_DEF).map(k => ({ id: k, nombre: ROL_TXT[k], permisos: PERM_DEF[k] })));
 const rolNombre = id => { const r = rolesLista().find(x => x.id === id); return r ? r.nombre : (ROL_TXT[id] || id); };
 const permiso = k => { const s = sesion(); if (!s) return false; if (s.rol === 'admin') return true; const p = s.permisos || PERM_DEF[s.rol] || {}; return !!p[k]; };
@@ -76,6 +77,7 @@ const verInventario = () => { const s = sesion(); return !!(s && (permiso('inven
 const verInformes = () => permiso('informes');
 const verMovimientos = () => permiso('movimientos');
 const verReportes = () => verInformes() || verMovimientos();
+const soloCarga = () => { const s = sesion(); return !!(s && s.rol !== 'admin' && permiso('controlCarga') && !verInventario() && !verReportes() && !puedeRegistrar() && !permiso('pedidos')); };
 const puedeAvisar = () => { const s = sesion(); return !!(s && s.rol !== 'admin' && permiso('avisar')); };
 
 const uiCfg = () => LS.get('ic_ui', null) || { ocultos: [] };
@@ -178,6 +180,7 @@ function construirModelo(D) {
       const p = { id: r[0], f: r[2], numero: r[3], cant: r[4], unidad: r[5], prov: r[6], obs: r[7], estado: r[8] || 'Pendiente', usuario: r[9], registrado: r[10], fEstado: r[11], periodo: r[12] || '', entrega: r[13] || '', cantBase: r[14] !== undefined && r[14] !== null && r[14] !== '' ? r[14] : null };
       if (p.cantBase === null && p.cant) { const o = unidadesPedido(id).find(u => u.n === p.unidad || u.id === p.unidad); p.cantBase = p.cant * (o ? o.f : 1); }
       p.recs = M[id].recepciones.filter(x => x.pedidoId === p.id).sort((a, b) => (a.f < b.f ? -1 : 1));
+      p.novedades = (D.novedades || []).filter(n => n[1] === p.id).map(n => ({ id: n[0], ts: n[4], usuario: n[5], nombre: n[6], texto: n[7], entrega: n[8] })).sort((a, b) => (a.ts < b.ts ? 1 : -1));
       p.recibido = sumar(p.recs, 'cant');
       p.saldo = p.cantBase ? Math.max(p.cantBase - p.recibido, 0) : null;
       p.primera = p.recs.length ? p.recs[0].f : null;
